@@ -276,7 +276,7 @@ def dispatch(h,p,q,m):
   elif p=="/api/v7/status" and m=="GET":
    out={"providers":{x:bool(all(cfg(x))) for x in ("coolify","dokploy","hostinger")},"registry":R.config(),"sandbox_configured":sandbox_config(),"dsse_configured":bool(os.getenv("ATTESTATION_PUBLIC_KEY") and os.getenv("ATTESTATION_KEY_SHA256")),"sigstore_configured":bool(shutil.which("cosign") and os.getenv("SIGSTORE_IDENTITY") and os.getenv("SIGSTORE_ISSUER")),"operations":S.rows(c.execute("SELECT id,kind,status,payload_sha256,created,updated FROM v7_operations ORDER BY created DESC LIMIT 50")),"attestations":S.rows(c.execute("SELECT id,artifact_sha256,mode,identity,created FROM v7_attestations ORDER BY created DESC LIMIT 50")),"scans":S.rows(c.execute("SELECT id,status,created FROM v7_scans ORDER BY created DESC LIMIT 50")),"registry_repositories":S.rows(c.execute("SELECT repo,COUNT(*) AS tags FROM oci_tags GROUP BY repo ORDER BY repo LIMIT 100"))}
   elif p=="/api/v7/attestations" and m=="POST":
-   with S.LOCK:out=attest(c,d)
+   with S.LOCK:out=attest(c,d);c.commit()
   elif p=="/api/v7/inventory" and m=="GET":out=inventory(c)
   elif (a:=re.fullmatch(r"/api/v7/operations/([a-f0-9]{32})",p)) and m=="GET":out=operation_row(c,a[1])
   elif (a:=re.fullmatch(r"/api/v7/scans/([a-f0-9]{32})",p)) and m=="GET":out=json.loads(S.get(c,"v7_scans",a[1])["result"])

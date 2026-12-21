@@ -317,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
             if p=="/api/session" and method=="GET": return self.respond(200,{"csrf":s["csrf"],"username":U.actor(),"role":U.role()})
             if p=="/api/logout" and method=="POST":
                 if self.headers.get("Content-Length") not in (None,"0"): self.js()
-                c.execute("DELETE FROM sessions WHERE hash=?",(s["hash"],)); audit(c,"session.logout",U.actor())
+                c.execute("DELETE FROM sessions WHERE hash=?",(s["hash"],)); audit(c,"session.logout",U.actor()); c.commit()
                 return self.respond(200,{"ok":True},{"Set-Cookie":self.cookie("",0)})
         if U.dispatch(self,p,q,method): return
         if V.dispatch(self,p,q,method): return
