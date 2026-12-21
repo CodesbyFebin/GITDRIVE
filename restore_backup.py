@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Offline restore into a NEW directory. Never overwrites existing workspace data."""
+from hashutil import file_digest
 import hashlib, json, zipfile, sqlite3, tempfile, shutil, os, re, argparse
 from pathlib import Path
 def restore(archive,destination,expected_sha256=None):
     if expected_sha256:
-        with open(archive,"rb") as source:actual=hashlib.file_digest(source,"sha256").hexdigest()
+        with open(archive,"rb") as source:actual=file_digest(source,"sha256").hexdigest()
         if actual!=expected_sha256:raise ValueError("Trusted archive SHA-256 mismatch")
     dst=Path(destination).resolve()
     if dst.exists():raise ValueError("Destination must not exist; restore to a new directory")

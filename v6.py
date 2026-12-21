@@ -1,4 +1,5 @@
 """Ultimate 6.0: real intake evidence, approval-gated operations, developer tools and DAV."""
+from hashutil import file_digest
 import os, re, json, time, hashlib, hmac, base64, difflib, zipfile, sqlite3, threading, shutil, collections, urllib.request, urllib.error, urllib.parse, xml.etree.ElementTree as ET, email.utils, stat
 from pathlib import PurePosixPath
 from html.parser import HTMLParser
@@ -208,7 +209,7 @@ def intake(c,d):
  f=S.get(c,"files",d.get("file"))
  if f["kind"]!="file":S.fail(400,"Select uploaded binary")
  expected=parse_expected(c,d,f);p=S.blob_path(f["blob"])
- with p.open("rb") as src:actual=hashlib.file_digest(src,"sha256").hexdigest()
+ with p.open("rb") as src:actual=file_digest(src,"sha256").hexdigest()
  matched=actual==expected and actual==f["blob"]
  z=inspect_zip(p) if f["name"].lower().endswith(".zip") else None
  verified=matched and (z is None or (z["crc_verified"] and not z["issues"]))
@@ -455,7 +456,7 @@ def dispatch(h,p,q,m):
   elif (a:=re.fullmatch(r"/api/v6/intakes/([a-f0-9]{32})/build",p)) and m=="POST":
    rec=S.get(c,"intakes",a[1]);f=S.get(c,"files",rec["file_id"])
    if not rec["verified"] or f["blob"]!=rec["sha256"]:S.fail(409,"Verified source file changed or intake failed")
-   with S.blob_path(f["blob"]).open("rb") as stream:actual=hashlib.file_digest(stream,"sha256").hexdigest()
+   with S.blob_path(f["blob"]).open("rb") as stream:actual=file_digest(stream,"sha256").hexdigest()
    if actual!=rec["sha256"]:S.fail(409,"Stored intake bytes no longer verify")
    out=h.mutate(c,"/api/builds","POST",{"project":d.get("project"),"version":d.get("version"),"environment":d.get("environment","development"),"notes":d.get("notes",""),"files":[f["id"]]});code=201
   elif p=="/api/v6/staging" and m=="GET":out={"tasks":S.rows(c.execute("SELECT * FROM staging_tasks ORDER BY id"))}

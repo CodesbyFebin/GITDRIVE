@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
 WORKDIR /app
 COPY requirements-s3.txt /app/
 RUN if [ "$ENABLE_S3" = "1" ]; then pip install --no-cache-dir -r requirements-s3.txt; fi
-COPY --chown=drive:drive server.py ultimate.py v6.py v7.py registry.py ipc_transport.py sync_client.py proof.py restore_backup.py gitdrive_cli.py mcp_stdio.py /app/
+COPY --chown=drive:drive server.py hashutil.py ultimate.py v6.py v7.py registry.py ipc_transport.py sync_client.py proof.py restore_backup.py gitdrive_cli.py mcp_stdio.py /app/
 COPY --chown=drive:drive public /app/public
 USER drive
 EXPOSE 8080

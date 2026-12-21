@@ -63,7 +63,7 @@ const proxy=createServer(async(req,res)=>{
 proxy.on('error',e=>{console.error('Node listener failed:',e.code||e.message);if(child)child.kill();process.exit(1)});
 proxy.listen(port,'0.0.0.0',()=>console.log('GitDrive Node listener active; starting real Python IPC backend'));
 child=spawn(process.env.PYTHON_BIN||'python3',['-u',resolve(root,'server.py')],{cwd:root,env:{...process.env,HOST:'127.0.0.1',PORT:'8080',DRIVE_IPC_DIR:spool,DRIVE_DATA:data,DRIVE_SECURE_COOKIE:process.env.DRIVE_SECURE_COOKIE??'1'},stdio:['pipe','pipe','inherit']});
-createInterface({input:child.stdout}).on('line',line=>{if(line==='READY'){ready=true;console.log('Real Python IPC backend is ready')}else{const m=/^(OK|ERR) ([a-f0-9]{32})$/.exec(line);if(m)void deliver(m[2],m[1]==='OK');else console.error('Unexpected Python IPC frame')}});
+createInterface({input:child.stdout}).on('line',line=>{if(/^READY [0-9]+\.[0-9]+\.[0-9]+$/.test(line)){ready=true;console.log('Real Python IPC backend is ready (Python '+line.slice(6)+')')}else{const m=/^(OK|ERR) ([a-f0-9]{32})$/.exec(line);if(m)void deliver(m[2],m[1]==='OK');else console.error('Unexpected Python IPC frame')}});
 child.stdin.on('error',()=>{ready=false});
 child.on('error',e=>{console.error('Python backend failed to start:',e.code||e.message);proxy.close();process.exit(1)});
 child.on('exit',(code,signal)=>{ready=false;proxy.close();process.exit(code??(signal?1:0))});

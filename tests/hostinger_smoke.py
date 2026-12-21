@@ -24,6 +24,7 @@ def main():
     id=json.loads(b)["id"];st,_,_=req("PUT","/api/uploads/"+id+"/parts/0",raw,{**auth,"X-Chunk-SHA256":hashlib.sha256(raw).hexdigest()});assert st==200
     st,b,_=req("POST","/api/uploads/"+id+"/complete",b"{}",auth);assert st==201
     f=json.loads(b)["id"];st,result,_=req("GET","/api/files/"+f+"/download",h=auth);assert st==200 and result==raw
+    st,b,_=req("GET","/api/files/"+f+"/verify",h=auth);assert st==200 and json.loads(b)["verified"] and json.loads(b)["actual"]==hashlib.sha256(raw).hexdigest()
     assert req("POST","/api/logout",b"{}",auth)[0]==200
     assert req("GET","/api/state",h=auth)[0]==401
     print("PASS: managed Node listener, real persistent Python IPC, health, login, binary upload, SHA-256 download, logout.")

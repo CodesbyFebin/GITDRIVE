@@ -1,4 +1,5 @@
 """GitDrive 7.0: production operations and independently verifiable evidence."""
+from hashutil import file_digest
 import base64, hashlib, hmac, json, os, re, shutil, subprocess, tempfile, urllib.request, urllib.error, urllib.parse
 from pathlib import Path
 import registry as R
@@ -21,7 +22,7 @@ def decode(s,limit=512*1024):
  if len(b)>limit:S.fail(413,"Evidence exceeds limit")
  return b
 def sha_file(p):
- with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+ with p.open("rb") as f:return file_digest(f,"sha256").hexdigest()
 def artifact(c,id):
  a=c.execute("SELECT a.*,b.size FROM artifacts a JOIN blobs b ON a.blob=b.id WHERE a.id=?",(S.ident(id),)).fetchone()
  if not a:S.fail(404,"Artifact not found")

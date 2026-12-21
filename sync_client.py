@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Cross-platform verified, conflict-safe pull; never deletes or pushes."""
+from hashutil import file_digest
 import argparse, hashlib, json, os, re, sys, tempfile, time, urllib.request, urllib.parse
 from pathlib import Path
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*a,**k):return None
 def digest(p):
- with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
+ with p.open("rb") as f:return file_digest(f,"sha256").hexdigest()
 def safe_name(name):
  if not isinstance(name,str) or not name or name in (".","..") or name.endswith((" ",".")) or re.search(r'[\\/:*?"<>|\x00-\x1f]',name) or re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?",name) or name.casefold()==".gitdrive-sync.json":raise ValueError("Unsafe remote filename")
  return name

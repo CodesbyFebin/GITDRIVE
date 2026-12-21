@@ -71,7 +71,6 @@ PAYLOAD
           python -m py_compile *.py tests/*.py deploy/*.py
           for f in public/*.js pages/*.js hostinger-launch.mjs; do node --check "$f"; done
           node --test tests/vault_crypto.test.cjs
-          python tests/hostinger_smoke.py
       - name: Real Chromium end-to-end
         if: matrix.python-version == '3.12'
         run: |

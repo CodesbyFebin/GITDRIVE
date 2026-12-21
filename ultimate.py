@@ -1,4 +1,5 @@
 """GitDrive 5.0 extension: shared-workspace security, recovery, proofs, jobs, providers."""
+from hashutil import file_digest
 import os, re, time, json, hashlib, hmac, secrets, sqlite3, threading, zipfile, tempfile, shutil, pathlib, urllib.request, urllib.error, urllib.parse, base64, logging
 from contextlib import contextmanager
 from proof import canonical,digest,keypair,create_receipt
@@ -199,7 +200,7 @@ def verify_artifacts(b):
     for a in b["artifacts"]:
         path=S.blob_path(a["sha256"])
         try:
-            with path.open("rb") as f: actual=hashlib.file_digest(f,"sha256").hexdigest()
+            with path.open("rb") as f: actual=file_digest(f,"sha256").hexdigest()
         except OSError:S.fail(409,"Artifact bytes unavailable")
         if actual!=a["sha256"] or path.stat().st_size!=a["size"]:S.fail(409,"Artifact integrity check failed")
     return True
@@ -329,7 +330,6 @@ def security_scan(c):
             if len(findings)>=500:return {"scanned":scanned,"skipped":skipped,"findings":findings,"truncated":True,"note":"Heuristic indicators only; no values disclosed; not malware or CVE scanning"}
     return {"scanned":scanned,"skipped":skipped,"findings":findings,"truncated":False,"note":"Heuristic indicators only; no values disclosed; not malware or CVE scanning"}
 def dependencies(c):
-    import tomllib
     components=[];manifests=0;errors=[]
     for f in c.execute("SELECT f.name,f.id,f.blob,b.size FROM files f JOIN blobs b ON b.id=f.blob WHERE f.name IN ('package.json','package-lock.json','Cargo.lock','requirements.txt','go.mod') ORDER BY f.id"):
         if manifests>=100 or f["size"]>256*1024:continue
@@ -345,6 +345,12 @@ def dependencies(c):
                 for k,v in j.get("packages",{}).items():
                     if k and isinstance(v,dict) and isinstance(v.get("version"),str):records.append((k.rsplit("node_modules/",1)[-1],v["version"],"npm","locked"))
             elif n=="Cargo.lock":
+                try:
+                    import tomllib
+                except ImportError:
+                    try: import tomli as tomllib
+                    except ImportError:
+                        errors.append({"file":f["id"],"error":"Cargo.lock needs Python 3.11+ tomllib or installed tomli"});continue
                 j=tomllib.loads(content)
                 records=[(str(x["name"]),str(x["version"]),"cargo","locked") for x in j.get("package",[]) if "name" in x and "version" in x]
             elif n=="requirements.txt":
@@ -365,7 +371,7 @@ def integrity_scan(c):
     for r in c.execute("SELECT * FROM blobs ORDER BY id"):
         p=S.blob_path(r["id"]);checked+=1
         try:
-            with p.open("rb") as f:h=hashlib.file_digest(f,"sha256").hexdigest()
+            with p.open("rb") as f:h=file_digest(f,"sha256").hexdigest()
             if h!=r["id"] or p.stat().st_size!=r["size"]:bad.append(r["id"])
         except OSError:bad.append(r["id"])
     return {"checked":checked,"failed":bad,"verified":not bad,"audit":verify_audit(c),"sqlite_integrity":c.execute("PRAGMA quick_check").fetchone()[0]}
@@ -387,19 +393,19 @@ def backup_job(cloud=False):
                     # Shares-only blobs remain intentionally in the snapshot and are reclaimed on restored startup.
                     target.execute("PRAGMA journal_mode=DELETE")
                 finally:target.close()
-                with db_path.open("rb") as f:db_hash=hashlib.file_digest(f,"sha256").hexdigest()
+                with db_path.open("rb") as f:db_hash=file_digest(f,"sha256").hexdigest()
                 manifest={"schema":"gitdrive-backup/v1","created_at_ms":S.now(),"database_sha256":db_hash,"blobs":bs,"public_key_fingerprint":digest(PUBLIC.read_bytes())}
                 temp=t/"backup.zip"
                 with zipfile.ZipFile(temp,"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
                     z.write(db_path,"drive.sqlite3")
                     for b in bs:
                         path=S.blob_path(b["id"])
-                        with path.open("rb") as stream:h=hashlib.file_digest(stream,"sha256").hexdigest()
+                        with path.open("rb") as stream:h=file_digest(stream,"sha256").hexdigest()
                         if h!=b["id"] or path.stat().st_size!=b["size"]:S.fail(409,"Backup refused: corrupt blob "+b["id"])
                         z.write(path,"blobs/"+b["id"])
                     z.writestr("manifest.json",canonical(manifest))
                     z.write(PUBLIC,"signing-public.pem")
-                with temp.open("rb") as f:h=hashlib.file_digest(f,"sha256").hexdigest()
+                with temp.open("rb") as f:h=file_digest(f,"sha256").hexdigest()
                 sz=temp.stat().st_size;os.replace(temp,dst)
             c.execute("INSERT INTO backups VALUES(?,?,?,?,?,NULL)",(bid,filename,h,sz,S.now()))
             S.audit(c,"backup.created",bid);c.commit()

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """GitDrive Workspace: authenticated private file and release vault."""
+from hashutil import file_digest
 import os, sys, json, sqlite3, hashlib, hmac, secrets, time, re, mimetypes, tempfile, shutil, zipfile, base64, logging, threading, struct, urllib.request, urllib.error
 from pathlib import Path, PurePosixPath
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -352,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
                     if table=="files": c.execute("UPDATE files SET opened=? WHERE id=?",(now(),i)); c.commit()
                     return self.download(path,f["name"],f["mime"],q.get("inline")==["1"])
                 if op=="verify":
-                    with path.open("rb") as stream: actual=hashlib.file_digest(stream,"sha256").hexdigest()
+                    with path.open("rb") as stream: actual=file_digest(stream,"sha256").hexdigest()
                     return self.respond(200,{"expected":f["blob"],"actual":actual,"verified":actual==f["blob"]})
                 if table=="files": c.execute("UPDATE files SET opened=? WHERE id=?",(now(),i))
                 if op=="preview":

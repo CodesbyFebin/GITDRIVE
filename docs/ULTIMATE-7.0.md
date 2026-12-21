@@ -23,3 +23,7 @@ GitHub Pages and CI use generated checksum-verified snapshots for this connector
 
 ## External validation requirements
 A successful local run does not prove an external service configured or deployable. Live Coolify, Dokploy, Hostinger SSH, cosign/Sigstore and Podman require authorized infrastructure, and OSV requires network egress. Never mark them verified without external evidence. This release retains earlier limitations in README and prior audits.
+
+## CodesbyFebin hosted instance
+
+HTTPS: https://spotless-aqua-giraffe-63.hostingersite.com/ — dedicated free Web App on existing Unlimited plan. The Pages workbench opens this authenticated workspace directly. Admin password and OCI tokens are private Hostinger environment variables. Persistent storage is configured outside the Git release. Python 3.12+ remains the recommended full-feature runtime. File hashing is portable to older supported Python versions; Cargo.lock parsing requires tomllib (3.11+) or separately installed tomli.

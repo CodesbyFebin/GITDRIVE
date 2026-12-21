@@ -1,4 +1,5 @@
 """Portable SHA-256/Merkle/Ed25519 release receipts. Requires OpenSSL 3.x."""
+from hashutil import file_digest
 import hashlib, json, subprocess, tempfile, zipfile, os, re
 from pathlib import Path
 def canonical(obj):
@@ -68,7 +69,7 @@ def verify_zip(path, trusted_fingerprint):
         for a in payload["artifacts"]:
             info=z.getinfo("artifacts/"+a["name"])
             if info.file_size!=a["size"]:raise ValueError("Artifact size mismatch: "+a["name"])
-            with z.open(info) as f: actual=hashlib.file_digest(f,"sha256").hexdigest()
+            with z.open(info) as f: actual=file_digest(f,"sha256").hexdigest()
             if actual!=a["sha256"]:raise ValueError("Artifact hash mismatch: "+a["name"])
         return {"verified":True,"build_id":payload["build_id"],"version":payload["version"],"artifact_count":len(payload["artifacts"]),"merkle_root":payload["merkle_root"],"key_fingerprint":trusted_fingerprint}
 if __name__=="__main__":

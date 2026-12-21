@@ -77,14 +77,14 @@ def registry(h,p,q,m):
     if not upload and m=="POST":
      if c.execute("SELECT COUNT(*) FROM oci_uploads").fetchone()[0]>=64:S.fail(429,"Too many pending uploads")
      i=S.uid();(S.DATA/"oci-uploads"/i).touch(mode=0o600)
-     c.execute("INSERT INTO oci_uploads VALUES(?,?,0,?)",(i,repo,S.now()));c.commit()
+     c.execute("INSERT INTO oci_uploads VALUES(?,?,0,?)",(i,repo,S.now()))
      # Cross-repository mount is not supported; clients may upload bytes.
      return response(h,202,headers=upload_headers(repo,i,0))
     r=c.execute("SELECT * FROM oci_uploads WHERE id=? AND repo=?",(upload,repo)).fetchone()
     if not r:return error(h,404,"BLOB_UPLOAD_UNKNOWN","Upload not found")
     f=S.DATA/"oci-uploads"/upload;n=r["size"]
     if m=="GET":return response(h,204,headers=upload_headers(repo,upload,n))
-    if m=="DELETE":c.execute("DELETE FROM oci_uploads WHERE id=?",(upload,));f.unlink(missing_ok=True);c.commit();return response(h,204)
+    if m=="DELETE":c.execute("DELETE FROM oci_uploads WHERE id=?",(upload,));f.unlink(missing_ok=True);return response(h,204)
     if m not in ("PATCH","PUT"):S.fail(405,"Unsupported upload method")
     b=read(h,LIMIT-n)
     cr=h.headers.get("Content-Range")
@@ -99,10 +99,10 @@ def registry(h,p,q,m):
     S.space(c,len(b))
     with f.open("r+b") as stream:stream.truncate(n);stream.seek(n);stream.write(b);stream.flush();os.fsync(stream.fileno())
     n+=len(b);c.execute("UPDATE oci_uploads SET size=?,updated=? WHERE id=?",(n,S.now(),upload))
-    if m=="PATCH":c.commit();return response(h,202,headers=upload_headers(repo,upload,n))
+    if m=="PATCH":return response(h,202,headers=upload_headers(repo,upload,n))
     # Actual file is stored under the content digest; existing blobs deduplicate.
     S.store(c,f,sha,n);c.execute("INSERT OR IGNORE INTO oci_blobs VALUES(?,?)",(repo,sha));c.execute("DELETE FROM oci_uploads WHERE id=?",(upload,))
-    S.audit(c,"oci.blob",repo+" sha256:"+sha);c.commit()
+    S.audit(c,"oci.blob",repo+" sha256:"+sha)
     return response(h,201,headers={"Location":"/v2/"+repo+"/blobs/sha256:"+sha,"Docker-Content-Digest":"sha256:"+sha})
    if manifest:
     if m in ("GET","HEAD"):
@@ -128,7 +128,7 @@ def registry(h,p,q,m):
      except (ValueError,KeyError,AttributeError,TypeError):return error(h,400,"MANIFEST_INVALID","Invalid manifest or descriptor")
      put_bytes(c,b,sha);c.execute("INSERT OR IGNORE INTO oci_manifests VALUES(?,?,?)",(repo,sha,media))
      if not manifest.startswith("sha256:"):c.execute("INSERT INTO oci_tags VALUES(?,?,?) ON CONFLICT(repo,tag) DO UPDATE SET blob=excluded.blob",(repo,manifest,sha))
-     S.audit(c,"oci.manifest",repo+" sha256:"+sha);c.commit()
+     S.audit(c,"oci.manifest",repo+" sha256:"+sha)
      return response(h,201,headers={"Location":"/v2/"+repo+"/manifests/sha256:"+sha,"Docker-Content-Digest":"sha256:"+sha})
    return error(h,405,"UNSUPPORTED","Method not supported")
  except S.Err as e:return error(h,e.status,"DENIED" if e.status==403 else "UNKNOWN",e.msg)
