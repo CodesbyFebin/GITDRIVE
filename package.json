@@ -1,1 +1,1 @@
-{"name":"gitdrive-workspace-ultimate","version":"7.0.0","private":true,"type":"module","scripts":{"start":"node hostinger-launch.mjs","test":"python3 -m unittest discover -s tests -v"},"engines":{"node":">=22"}}
+{"name":"gitdrive-workspace-ultimate","version":"7.0.0","private":true,"scripts":{"start":"node hostinger-launch.mjs","test":"python3 -m unittest discover -s tests -v"},"engines":{"node":">=22"}}

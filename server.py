@@ -299,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
         if p=="/api/login" and method=="POST":
             d=self.js(); pw=d.get("password","")
             with LOCK,db() as c:
-                ip=self.client_address[0]; t=time.time()
+                ip=self.client_address[0] if isinstance(self.client_address,tuple) else "local-proxy"; t=time.time()
                 for k,vals in list(LOGIN_TRIES.items()):
                     if not vals or t-vals[-1]>300: LOGIN_TRIES.pop(k,None)
                 tries=LOGIN_TRIES.setdefault(ip,[])
@@ -580,6 +580,12 @@ def main():
     if not 0<MAX_FILE<=QUOTA: sys.exit("Invalid storage limits")
     os.umask(0o077); logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     init(); U.start_worker(); host=os.getenv("HOST","127.0.0.1"); port=int(os.getenv("PORT","8080"))
+    ipc=os.getenv("DRIVE_IPC_DIR","")
+    if ipc:
+        # Node managed hosting transport: actual HTTP bytes via private spool files,
+        # with request IDs framed over the child process pipes.
+        import ipc_transport
+        return ipc_transport.run(sys.modules[__name__],Path(ipc))
     server=ThreadingHTTPServer((host,port),Handler); server.daemon_threads=True
     print(f"CodesbyFebin GitDrive Workspace Ultimate 7.0 listening on http://{host}:{port}",flush=True)
     try: server.serve_forever()
