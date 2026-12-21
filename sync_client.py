@@ -32,8 +32,9 @@ def pull(url,token,root):
   files=json.loads(raw)["files"]
  index={x["id"]:x for x in files};target=root/".gitdrive-sync.json"
  if target.is_symlink() or not target.resolve().is_relative_to(root):raise ValueError("Unsafe sync state")
+ if target.exists() and (not target.is_file() or target.stat().st_size>16*1024**2):raise ValueError("Sync state exceeds size limit or is not a regular file")
  old=json.loads(target.read_text("utf-8")) if target.exists() else {}
- if not isinstance(old,dict):raise ValueError("Invalid sync state")
+ if not isinstance(old,dict) or any(not isinstance(k,str) or not isinstance(v,str) or not re.fullmatch(r"[a-f0-9]{64}",v) for k,v in old.items()):raise ValueError("Invalid sync state")
  result={"downloaded":0,"unchanged":0,"conflicts":[],"errors":[],"not_deleted":[]};new=dict(old);seen=set();logical=set()
  for x in files:
   if x["kind"]!="file":continue

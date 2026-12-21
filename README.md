@@ -1,6 +1,6 @@
-# GitDrive Workspace Ultimate 7.0 · CodesbyFebin
+# GitDrive Workspace Ultimate 7.0.1 · CodesbyFebin
 
-**7.0 upgrade:** [setup, six integrations, Hostinger deployment and limitations](docs/ULTIMATE-7.0.md). Existing 6.0 documentation below is retained for API compatibility and historical context. Current version and schema are 7.0.0 and 7.
+**7.0 upgrade:** [setup, six integrations, Hostinger deployment and limitations](docs/ULTIMATE-7.0.md). Existing 6.0 documentation below is retained for API compatibility and historical context. Current version and schema are 7.0.1 and 7. See [hardening release notes](docs/HARDENING-7.0.1.md).
 
 # GitDrive Workspace Ultimate 6.0 — CodesbyFebin
 **Proof over Promises.** A private developer file vault, release registry, and workspace control plane. This is an in-place upgrade of the exact verified 5.0 application (itself upgraded from 2.0), not a replacement demo. No example data, simulated providers, fabricated checksums or fake build results are seeded.

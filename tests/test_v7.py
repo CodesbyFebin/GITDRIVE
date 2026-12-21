@@ -91,7 +91,7 @@ class Ultimate7(unittest.TestCase):
    self.assertEqual(sync_client.pull(url,token,root)["conflicts"],["Documents/notes.txt"]);self.assertEqual(path.read_text(),"local change")
    self.ok("DELETE","/api/files/"+f["id"],{});self.assertEqual(sync_client.pull(url,token,root)["not_deleted"],["Documents/notes.txt"]);self.assertTrue(path.exists())
  def test_configuration_and_inventory(self):
-  self.login();self.assertEqual(self.ok("GET","/health")["version"],"7.0.0")
+  self.login();self.assertEqual(self.ok("GET","/health")["version"],"7.0.1")
   status=self.ok("GET","/api/v7/status");self.assertTrue(status["registry"]["push"]);self.assertFalse(status["sandbox_configured"])
   self.assertEqual(self.req("POST","/api/v7/sandbox",{"code":"print(42)"})[0],503)
   self.assertEqual(self.req("POST","/api/v7/deploy",{"provider":"coolify"})[0],503)

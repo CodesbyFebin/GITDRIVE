@@ -1,5 +1,5 @@
 """Bounded OCI Distribution API backed by the workspace's content-addressed store."""
-import base64, hashlib, hmac, json, os, re, shutil, tempfile
+import base64, hashlib, hmac, json, os, re, shutil, tempfile, urllib.parse
 from pathlib import Path
 S=None
 REPO=r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*"
@@ -53,12 +53,13 @@ def send_blob(h,path,sha,media):
  if h.command!="HEAD":
   with path.open("rb") as f:shutil.copyfileobj(f,h.wfile,1024*1024)
 def put_bytes(c,b,sha):
+ S.free_space(len(b))
  if not c.execute("SELECT 1 FROM blobs WHERE id=?",(sha,)).fetchone():S.space(c,len(b))
  with tempfile.NamedTemporaryFile(dir=S.DATA/"tmp",delete=False) as f:f.write(b);tmp=Path(f.name)
  try:S.store(c,tmp,sha,len(b))
  finally:tmp.unlink(missing_ok=True)
 def registry(h,p,q,m):
- if not auth(h,m not in ("GET","HEAD")):return error(h,401,"UNAUTHORIZED","Registry token required",{"WWW-Authenticate":'Basic realm="GitDrive OCI"'})
+ if not auth(h,m not in ("GET","HEAD") or "/blobs/uploads/" in p):return error(h,401,"UNAUTHORIZED","Registry token required",{"WWW-Authenticate":'Basic realm="GitDrive OCI"'})
  try:
   if p in ("/v2","/v2/") and m in ("GET","HEAD"):return response(h,200,b"{}",ctype="application/octet-stream")
   if len(p)>512:return error(h,400,"NAME_INVALID","Invalid repository")
@@ -67,14 +68,27 @@ def registry(h,p,q,m):
   repo,route,upload,blob,manifest=a.groups()
   with S.LOCK,S.db() as c:
    if route=="tags/list" and m=="GET":
-    tags=[r[0] for r in c.execute("SELECT tag FROM oci_tags WHERE repo=? ORDER BY tag LIMIT 1000",(repo,))]
-    return response(h,200,{"name":repo,"tags":tags},ctype="application/json")
+    raw=q.get("n",["100"])
+    last=q.get("last",[""])
+    if len(raw)!=1 or not re.fullmatch(r"[0-9]{1,4}",raw[0]) or not 1<=int(raw[0])<=1000 or len(last)!=1 or (last[0] and not re.fullmatch(TAG,last[0],re.ASCII)):return error(h,400,"TAG_INVALID","Invalid tag pagination")
+    n=int(raw[0]);tags=[r[0] for r in c.execute("SELECT tag FROM oci_tags WHERE repo=? AND tag>? ORDER BY tag LIMIT ?",(repo,last[0],n+1))]
+    headers={"Link":'</v2/'+repo+'/tags/list?'+urllib.parse.urlencode({"n":n,"last":tags[n-1]})+'>; rel="next"'} if len(tags)>n else {}
+    return response(h,200,{"name":repo,"tags":tags[:n]},headers,ctype="application/json")
    if blob and m in ("GET","HEAD"):
     d=digest(blob)
     if not c.execute("SELECT 1 FROM oci_blobs WHERE repo=? AND blob=?",(repo,d)).fetchone():return error(h,404,"BLOB_UNKNOWN","Blob not found")
     return send_blob(h,S.blob_path(d),d,"application/octet-stream")
    if route.startswith("blobs/uploads"):
     if not upload and m=="POST":
+     # Standard monolithic upload: actual bytes and digest, or empty resumable start.
+     b=read(h,LIMIT)
+     if "digest" in q:
+      if len(q["digest"])!=1:return error(h,400,"DIGEST_INVALID","Exactly one digest is required")
+      d=digest(q["digest"][0])
+      if hashlib.sha256(b).hexdigest()!=d:return error(h,400,"DIGEST_INVALID","Digest does not match uploaded bytes")
+      put_bytes(c,b,d);c.execute("INSERT OR IGNORE INTO oci_blobs VALUES(?,?)",(repo,d));S.audit(c,"oci.blob",repo+" sha256:"+d);c.commit()
+      return response(h,201,headers={"Location":"/v2/"+repo+"/blobs/sha256:"+d,"Docker-Content-Digest":"sha256:"+d})
+     if b:return error(h,400,"BLOB_UPLOAD_INVALID","Resumable POST must have an empty body; use monolithic digest or PATCH")
      if c.execute("SELECT COUNT(*) FROM oci_uploads").fetchone()[0]>=64:S.fail(429,"Too many pending uploads")
      i=S.uid();(S.DATA/"oci-uploads"/i).touch(mode=0o600)
      c.execute("INSERT INTO oci_uploads VALUES(?,?,0,?)",(i,repo,S.now()));c.commit()
@@ -84,25 +98,35 @@ def registry(h,p,q,m):
     if not r:return error(h,404,"BLOB_UPLOAD_UNKNOWN","Upload not found")
     f=S.DATA/"oci-uploads"/upload;n=r["size"]
     if m=="GET":return response(h,204,headers=upload_headers(repo,upload,n))
-    if m=="DELETE":c.execute("DELETE FROM oci_uploads WHERE id=?",(upload,));f.unlink(missing_ok=True);c.commit();return response(h,204)
+    if m=="DELETE":c.execute("DELETE FROM oci_uploads WHERE id=?",(upload,));c.commit();f.unlink(missing_ok=True);return response(h,204)
     if m not in ("PATCH","PUT"):S.fail(405,"Unsupported upload method")
+    if not f.is_file() or f.stat().st_size<n:return error(h,409,"BLOB_UPLOAD_INVALID","Stored upload is incomplete; cancel and retry")
     b=read(h,LIMIT-n)
     cr=h.headers.get("Content-Range")
     if cr and cr!=f"{n}-{n+len(b)-1}":return error(h,416,"RANGE_INVALID","Unexpected upload offset",upload_headers(repo,upload,n))
     if m=="PUT":
-     sha=digest(q.get("digest",[""])[0])
+     if len(q.get("digest",[]))!=1:return error(h,400,"DIGEST_INVALID","Exactly one digest is required")
+     sha=digest(q["digest"][0])
      with f.open("rb") as stream:
       hasher=hashlib.sha256()
-      for chunk in iter(lambda:stream.read(1024*1024),b""):hasher.update(chunk)
+      left=n
+      while left:
+       chunk=stream.read(min(1024*1024,left));hasher.update(chunk);left-=len(chunk)
      hasher.update(b)
      if hasher.hexdigest()!=sha:return error(h,400,"DIGEST_INVALID","Digest does not match uploaded bytes")
-    S.space(c,len(b))
+    S.space(c,len(b));S.free_space(len(b))
     with f.open("r+b") as stream:stream.truncate(n);stream.seek(n);stream.write(b);stream.flush();os.fsync(stream.fileno())
     n+=len(b);c.execute("UPDATE oci_uploads SET size=?,updated=? WHERE id=?",(n,S.now(),upload))
     if m=="PATCH":c.commit();return response(h,202,headers=upload_headers(repo,upload,n))
-    # Actual file is stored under the content digest; existing blobs deduplicate.
-    S.store(c,f,sha,n);c.execute("INSERT OR IGNORE INTO oci_blobs VALUES(?,?)",(repo,sha));c.execute("DELETE FROM oci_uploads WHERE id=?",(upload,))
-    S.audit(c,"oci.blob",repo+" sha256:"+sha);c.commit()
+    # Preserve resumable bytes until database acknowledgement is committed.
+    S.free_space(n)
+    with tempfile.NamedTemporaryFile(dir=S.DATA/"tmp",delete=False) as target:
+     tmp=Path(target.name)
+     with f.open("rb") as src:shutil.copyfileobj(src,target,1024*1024)
+    try:S.store(c,tmp,sha,n)
+    finally:tmp.unlink(missing_ok=True)
+    c.execute("INSERT OR IGNORE INTO oci_blobs VALUES(?,?)",(repo,sha));c.execute("DELETE FROM oci_uploads WHERE id=?",(upload,))
+    S.audit(c,"oci.blob",repo+" sha256:"+sha);c.commit();f.unlink(missing_ok=True)
     return response(h,201,headers={"Location":"/v2/"+repo+"/blobs/sha256:"+sha,"Docker-Content-Digest":"sha256:"+sha})
    if manifest:
     if m in ("GET","HEAD"):
@@ -114,7 +138,7 @@ def registry(h,p,q,m):
      b=read(h,1024*1024);sha=hashlib.sha256(b).hexdigest()
      if manifest.startswith("sha256:") and digest(manifest)!=sha:return error(h,400,"DIGEST_INVALID","Manifest digest mismatch")
      try:
-      obj=json.loads(b);media=obj.get("mediaType",h.headers.get("Content-Type","").split(";")[0])
+      obj=S.strict_json(b);media=obj.get("mediaType",h.headers.get("Content-Type","").split(";")[0])
       if obj.get("schemaVersion")!=2 or media not in MANIFEST_TYPES:raise ValueError()
       index=media.endswith("index.v1+json") or media.endswith("list.v2+json")
       refs=obj["manifests"] if index else [obj["config"]]+obj["layers"]
@@ -125,7 +149,9 @@ def registry(h,p,q,m):
        table="oci_manifests" if index else "oci_blobs"
        r=c.execute(f"SELECT b.size FROM {table} m JOIN blobs b ON m.blob=b.id WHERE m.repo=? AND m.blob=?",(repo,d)).fetchone()
        if not r or r[0]!=sz:return error(h,400,"MANIFEST_BLOB_UNKNOWN","Referenced descriptor missing or size differs")
-     except (ValueError,KeyError,AttributeError,TypeError):return error(h,400,"MANIFEST_INVALID","Invalid manifest or descriptor")
+     except (ValueError,KeyError,AttributeError,TypeError,UnicodeError,RecursionError):return error(h,400,"MANIFEST_INVALID","Invalid manifest or descriptor")
+     prior=c.execute("SELECT media FROM oci_manifests WHERE repo=? AND blob=?",(repo,sha)).fetchone()
+     if prior and prior[0]!=media:return error(h,409,"MANIFEST_INVALID","Digest is already registered with a different media type")
      put_bytes(c,b,sha);c.execute("INSERT OR IGNORE INTO oci_manifests VALUES(?,?,?)",(repo,sha,media))
      if not manifest.startswith("sha256:"):c.execute("INSERT INTO oci_tags VALUES(?,?,?) ON CONFLICT(repo,tag) DO UPDATE SET blob=excluded.blob",(repo,manifest,sha))
      S.audit(c,"oci.manifest",repo+" sha256:"+sha);c.commit()

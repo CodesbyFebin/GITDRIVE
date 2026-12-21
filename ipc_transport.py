@@ -11,7 +11,7 @@ def run(S,root):
   def finish(self):pass
   def address_string(self):return "local-proxy"
  # Startup, audit and all actual storage/HTTP handling are shared with direct mode.
- print("CodesbyFebin GitDrive Workspace Ultimate 7.0 real Python backend ready via private IPC",file=sys.stderr,flush=True)
+ print("CodesbyFebin GitDrive Workspace Ultimate "+S.VERSION+" real Python backend ready via private IPC",file=sys.stderr,flush=True)
  print("READY "+sys.version.split()[0],flush=True)
  for line in sys.stdin:
   id=line.strip()

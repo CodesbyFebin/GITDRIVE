@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Minimal read-only MCP stdio server using real GitDrive REST requests."""
-import json,sys
+import json,sys,re
+from jsonutil import strict_json
 from gitdrive_cli import Client
 TOOLS=[
  {"name":"gitdrive_list_files","description":"List workspace files and SHA-256 identifiers","inputSchema":{"type":"object","properties":{},"additionalProperties":False}},
@@ -18,13 +19,16 @@ def rpc(req,client=None):
     if m=="initialize":
         supported={"2024-11-05","2025-03-26"}
         requested=p.get("protocolVersion")
-        return res({"protocolVersion":requested if requested in supported else "2025-03-26","capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"CodesbyFebin-GitDrive","version":"6.0.0"}})
+        return res({"protocolVersion":requested if isinstance(requested,str) and requested in supported else "2025-03-26","capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"CodesbyFebin-GitDrive","version":"7.0.1"}})
     if m=="ping":return res({})
     if m=="tools/list":return res({"tools":TOOLS})
     if m=="tools/call":
         name=p.get("name");a=p.get("arguments",{})
-        if name not in {t["name"] for t in TOOLS}:return err(-32602,"Unknown tool")
+        if not isinstance(name,str) or name not in {t["name"] for t in TOOLS}:return err(-32602,"Unknown tool")
         if not isinstance(a,dict):return err(-32602,"Invalid arguments")
+        if name=="gitdrive_list_files" and a:return err(-32602,"Unexpected arguments")
+        if name=="gitdrive_search" and (set(a)!={"query"} or not isinstance(a["query"],str) or not 1<=len(a["query"])<=300):return err(-32602,"Invalid query")
+        if name in ("gitdrive_verify_file","gitdrive_release_proof") and (set(a)!={"id"} or not isinstance(a["id"],str) or not re.fullmatch(r"[a-f0-9]{32}",a["id"])):return err(-32602,"Invalid identifier")
         try:
             c=client or Client()
             if name=="gitdrive_list_files":value=c.files()[:1000]
@@ -35,10 +39,15 @@ def rpc(req,client=None):
         except Exception as e:return res({"content":[{"type":"text","text":str(e)}],"isError":True})
     return err(-32601,"Method not supported")
 def main():
-    for line in sys.stdin:
+    limit=1024*1024
+    while line:=sys.stdin.buffer.readline(limit+1):
         try:
-            if len(line)>1024*1024:raise ValueError("Request too large")
-            request=json.loads(line);out=rpc(request)
-        except (ValueError,TypeError):out={"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}}
+            if len(line)>limit:
+                while not line.endswith(b"\n"):
+                    line=sys.stdin.buffer.readline(limit+1)
+                    if not line:break
+                raise ValueError("Request too large")
+            request=strict_json(line);out=rpc(request)
+        except (ValueError,TypeError,RecursionError):out={"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}}
         if out is not None:print(json.dumps(out,separators=(",",":")),flush=True)
 if __name__=="__main__":main()

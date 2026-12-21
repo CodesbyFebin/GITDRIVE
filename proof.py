@@ -52,7 +52,10 @@ def verify_receipt(receipt, trusted_fingerprint):
     if len(sig)!=64:raise ValueError("Invalid signature length")
     with tempfile.TemporaryDirectory() as t:
         t=Path(t);(t/"pub").write_bytes(pub);(t/"payload").write_bytes(canonical(payload));(t/"sig").write_bytes(sig)
-        try:openssl(["pkeyutl","-verify","-rawin","-pubin","-inkey",t/"pub","-in",t/"payload","-sigfile",t/"sig"])
+        try:
+            der=openssl(["pkey","-pubin","-in",t/"pub","-outform","DER"])
+            if len(der)!=44 or not der.startswith(bytes.fromhex("302a300506032b6570032100")):raise ValueError("Public key is not Ed25519")
+            openssl(["pkeyutl","-verify","-rawin","-pubin","-inkey",t/"pub","-in",t/"payload","-sigfile",t/"sig"])
         except subprocess.CalledProcessError:raise ValueError("Signature verification failed") from None
     return payload
 def verify_zip(path, trusted_fingerprint):

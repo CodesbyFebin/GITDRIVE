@@ -113,7 +113,7 @@ def authorize(handler,c,p,m):
     if p.startswith("/api/github/") or p.startswith("/api/v5/github/") or p.startswith("/api/v5/admin/") or p.startswith("/api/v5/ai") or p.startswith("/api/v5/shares") or p.startswith("/api/v5/jobs") or p.startswith("/api/v5/schedules") or p.startswith("/api/v5/backups") or p.startswith("/api/v5/webhooks"):require_admin()
     return s
 def capabilities():
-    return {"version":"7.0.0","brand":"CodesbyFebin","user":actor(),"role":role(),"github_configured":bool(S.TOKEN),"ai_configured":bool(os.getenv("AI_BASE_URL") and os.getenv("AI_MODEL")),"cloud_backup_configured":bool(os.getenv("S3_BUCKET")),"webhook_configured":bool(os.getenv("GITHUB_WEBHOOK_SECRET")),"signing_key_fingerprint":digest(PUBLIC.read_bytes()),"search":"SQLite FTS5 lexical","workspace":"shared, not multi-tenant"}
+    return {"version":S.VERSION,"brand":"CodesbyFebin","user":actor(),"role":role(),"github_configured":bool(S.TOKEN),"ai_configured":bool(os.getenv("AI_BASE_URL") and os.getenv("AI_MODEL")),"cloud_backup_configured":bool(os.getenv("S3_BUCKET")),"webhook_configured":bool(os.getenv("GITHUB_WEBHOOK_SECRET")),"signing_key_fingerprint":digest(PUBLIC.read_bytes()),"search":"SQLite FTS5 lexical","workspace":"shared, not multi-tenant"}
 def save_version(c,file_id,old,new):
     if old and old!=new:
         c.execute("INSERT INTO versions VALUES(?,?,?,?,?)",(S.uid(),file_id,old,S.now(),actor()))
@@ -160,10 +160,18 @@ def trash_move(c,fid):
     S.audit(c,"trash.moved",f["name"]);return {"id":tid,"items":len(tree)}
 def trash_restore(c,tid,d):
     t=S.get(c,"trash",tid);xs=[json.loads(r[0]) for r in c.execute("SELECT payload FROM trash_items WHERE trash=?",(tid,))]
+    S.node_capacity(c,len(xs))
     ids={x["id"] for x in xs}
     roots=[x for x in xs if x["parent"] not in ids]
     if len(roots)!=1:S.fail(409,"Invalid trash tree")
     root=roots[0];root["parent"]=S.parent(c,d.get("parent",t["original_parent"]));root["name"]=S.name(d.get("name",root["name"]))
+    # Bound the restored tree before any writes, including an arbitrary new parent.
+    levels={root["id"]:S.depth(c,root["parent"])+1}
+    for _ in range(len(xs)):
+        for x in xs:
+            if x["id"] not in levels and x["parent"] in levels:levels[x["id"]]=levels[x["parent"]]+1
+        if len(levels)==len(xs):break
+    if len(levels)!=len(xs) or max(levels.values())>S.MAX_DEPTH:S.fail(400,"Restored tree exceeds folder depth limit")
     # Insert tree in parent-before-child order.
     created=set()
     while len(created)<len(xs):
@@ -262,11 +270,11 @@ def webhook(h):
     secret=os.getenv("GITHUB_WEBHOOK_SECRET","")
     if not secret:S.fail(404,"Webhook not configured")
     raw=h.body(1024*1024);sig=h.headers.get("X-Hub-Signature-256","")
-    if not hmac.compare_digest(sig,"sha256="+hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest()):S.fail(403,"Invalid webhook signature")
+    if not hmac.compare_digest(sig.encode("utf-8"),("sha256="+hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest()).encode()):S.fail(403,"Invalid webhook signature")
     delivery=h.headers.get("X-GitHub-Delivery","");event=h.headers.get("X-GitHub-Event","")
     if not re.fullmatch(r"[a-fA-F0-9-]{36}",delivery) or not re.fullmatch(r"[a-z_]{1,60}",event):S.fail(400,"Invalid webhook headers")
-    try:j=json.loads(raw)
-    except (ValueError,UnicodeError):S.fail(400,"Invalid webhook JSON")
+    try:j=S.strict_json(raw)
+    except (ValueError,UnicodeError,RecursionError):S.fail(400,"Invalid webhook JSON")
     if not isinstance(j,dict):S.fail(400,"Invalid webhook payload")
     repo=j.get("repository") or {};r=str(repo.get("full_name",""))[:200] if isinstance(repo,dict) else ""
     action=str(j.get("action",""))[:100]
@@ -439,6 +447,8 @@ def worker_once():
     ACTOR.username,ACTOR.role="automation","admin"
     with S.LOCK,S.db() as c:
         t=S.now()
+        S.expire_uploads(c)
+        c.execute("UPDATE v7_operations SET status='expired',updated=? WHERE status='pending' AND created<?",(t,t-86400000))
         c.execute("DELETE FROM shares WHERE expires<=?",(t,))
         for sch in c.execute("SELECT * FROM schedules WHERE enabled=1 AND next_run<=?",(t,)).fetchall():
             # Coalesce missed ticks, avoid duplicate pending jobs of the same kind.
@@ -560,4 +570,4 @@ def dispatch(h,p,q,m):
         elif p=="/api/v5/public-key" and m=="GET":out={"public_key":PUBLIC.read_text(),"fingerprint":digest(PUBLIC.read_bytes())}
         if out is None:S.fail(404,"Unknown Ultimate endpoint")
         if m in ("POST","PATCH","DELETE"):sync_index(c);S.gc(c)
-        h.respond(code,out);return True
+        c.commit();h.respond(code,out);return True

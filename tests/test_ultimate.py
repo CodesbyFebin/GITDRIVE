@@ -218,7 +218,7 @@ class Ultimate(unittest.TestCase):
         self.assertEqual(self.ok("GET","/api/files/"+fid+"/download"),blob)
         self.assertEqual(self.ok("GET","/api/v5/search?q=migration")["results"][0]["id"],fid)
         self.assertTrue(self.ok("GET","/api/v5/admin/audit/verify")["verified"])
-        self.assertEqual(self.ok("GET","/health")["version"],"7.0.0")
+        self.assertEqual(self.ok("GET","/health")["version"],"7.0.1")
     def test_pwa_shell(self):
         self.login()
         for path in ("/","/app.js","/ultimate.js","/style.css","/ultimate.css","/sw.js","/manifest.webmanifest","/icon-192.png","/icon-512.png"):

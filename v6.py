@@ -48,7 +48,9 @@ def initialize(server,u,c):
 def metric(method,path,status,elapsed):
  # Aggregate route family only (never filenames, IDs, URLs, secrets or query text).
  p=urllib.parse.urlsplit(path).path
- if p.startswith("/api/v6/"):key="v6/"+p.split("/")[3]
+ if p.startswith("/api/v7/"):key="v7/"+p.split("/")[3]
+ elif p=="/v2" or p.startswith("/v2/"):key="oci"
+ elif p.startswith("/api/v6/"):key="v6/"+p.split("/")[3]
  elif p.startswith("/api/v5/"):key="v5/"+p.split("/")[3]
  elif p.startswith("/api/"):key="api/"+p.split("/")[2]
  elif p.startswith("/dav"):key="dav"
@@ -56,8 +58,8 @@ def metric(method,path,status,elapsed):
  elif p=="/hooks/github":key="webhook"
  else:key="public"
  # Unknown input must not create unbounded metric keys.
- families={"v6/"+x for x in ("approvals","intakes","staging","editor","releases","proof","agents","metrics","github","storage","sbom","health","seo","code-audit","ecosystem")} | {"v5/"+x for x in ("admin","files","builds","capabilities","search","trash","shares","jobs","schedules","backups","github","ai","webhooks","public-key")} | {"api/"+x for x in ("login","logout","session","state","files","uploads","projects","builds","artifacts","github")}
- if key not in families and key not in ("dav","share","webhook","public"):key="other"
+ families={"v7/"+x for x in ("status","inventory","scan","deploy","sandbox","attestations","operations")} | {"v6/"+x for x in ("approvals","intakes","staging","editor","releases","proof","agents","metrics","github","storage","sbom","health","seo","code-audit","ecosystem")} | {"v5/"+x for x in ("admin","files","builds","capabilities","search","trash","shares","jobs","schedules","backups","github","ai","webhooks","public-key")} | {"api/"+x for x in ("login","logout","session","state","files","uploads","projects","builds","artifacts","github")}
+ if key not in families and key not in ("dav","share","webhook","public","oci"):key="other"
  key=method+" "+key
  with METRIC_LOCK:
   if len(METRICS)>=150 and key not in METRICS:key="other"
@@ -477,4 +479,4 @@ def dispatch(h,p,q,m):
    x["result"]=json.loads(x["result"]);out=x
   if out is None:S.fail(404,"Unknown Ultimate 6.0 endpoint")
   if m in ("POST","PATCH","DELETE"):U.sync_index(c);S.gc(c)
-  h.respond(code,out);return True
+  c.commit();h.respond(code,out);return True

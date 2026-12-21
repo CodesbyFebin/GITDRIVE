@@ -16,9 +16,11 @@ def main():
      except OSError:pass
      time.sleep(.05)
     else:raise AssertionError("Real Python launcher failed to become ready")
-    assert json.loads(req("GET","/health")[1])["version"]=="7.0.0"
+    assert json.loads(req("GET","/health")[1])["version"]=="7.0.1"
     status,b,h=req("POST","/api/login",json.dumps({"password":env["DRIVE_PASSWORD"]}),{"Content-Type":"application/json"});assert status==200
     auth={"Cookie":h.get("set-cookie",h.get("Set-Cookie","")).split(";")[0],"X-CSRF-Token":json.loads(b)["csrf"],"Content-Type":"application/json"}
+    st,b,_=req("POST","/api/files",json.dumps({"name":"expect.txt","kind":"file","content":"continue verified"}),{**auth,"Expect":"100-continue"});assert st==201
+    st,_,_=req("GET","/health",b"unexpected",auth);assert st==400
     raw=b"GitDrive actual binary\x00\xff"*4096
     st,b,h=req("POST","/api/uploads",json.dumps({"size":len(raw),"name":"actual.bin"}),auth);assert st==201
     id=json.loads(b)["id"];st,_,_=req("PUT","/api/uploads/"+id+"/parts/0",raw,{**auth,"X-Chunk-SHA256":hashlib.sha256(raw).hexdigest()});assert st==200

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """GitDrive Workspace: authenticated private file and release vault."""
 from hashutil import file_digest
-import os, sys, json, sqlite3, hashlib, hmac, secrets, time, re, mimetypes, tempfile, shutil, zipfile, base64, logging, threading, struct, urllib.request, urllib.error
+from jsonutil import strict_json
+import os, sys, json, sqlite3, hashlib, hmac, secrets, time, re, mimetypes, tempfile, shutil, zipfile, base64, logging, threading, struct, urllib.request, urllib.error, math, ipaddress
 from pathlib import Path, PurePosixPath
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs, quote, unquote
@@ -17,6 +18,13 @@ DATA = Path(os.getenv("DRIVE_DATA", str(BASE / "data"))).resolve()
 CHUNK = 4 * 1024 * 1024
 MAX_FILE = int(os.getenv("DRIVE_MAX_FILE", str(512 * 1024**2)))
 QUOTA = int(os.getenv("DRIVE_QUOTA", str(5 * 1024**3)))
+MAX_UPLOADS = int(os.getenv("DRIVE_MAX_UPLOADS", "100"))
+MAX_NODES = int(os.getenv("DRIVE_MAX_NODES", "10000"))
+MAX_DEPTH = int(os.getenv("DRIVE_MAX_DEPTH", "64"))
+MAX_EXPORT = int(os.getenv("DRIVE_MAX_EXPORT", str(min(QUOTA, 2*1024**3))))
+ALLOWED_HOSTS = {i.strip().lower() for i in os.getenv("DRIVE_ALLOWED_HOSTS","").split(",") if i.strip()}
+VERSION = "7.0.1"
+
 PASSWORD = os.getenv("DRIVE_PASSWORD", "")
 SECURE = os.getenv("DRIVE_SECURE_COOKIE", "0") == "1"
 TOKEN = os.getenv("GITHUB_TOKEN", "")
@@ -43,6 +51,38 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,time INTEG
 def now(): return int(time.time()*1000)
 def uid(): return secrets.token_hex(16)
 def sha(data): return hashlib.sha256(data).hexdigest()
+def lock_data():
+    DATA.mkdir(mode=0o700,parents=True,exist_ok=True)
+    f=(DATA/".instance.lock").open("a+b")
+    try:
+        if os.name=="nt":
+            import msvcrt
+            f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except OSError:
+        f.close();raise RuntimeError("Another GitDrive process owns DRIVE_DATA")
+    return f
+def fsync_dir(path):
+    if os.name=="nt":return
+    fd=os.open(path,os.O_RDONLY|getattr(os,"O_DIRECTORY",0))
+    try:os.fsync(fd)
+    finally:os.close(fd)
+def free_space(size):
+    if shutil.disk_usage(DATA).free<size+1024**2:fail(507,"Insufficient disk space")
+def expire_uploads(c):
+    cutoff=now()-7*86400000
+    old=[r[0] for r in c.execute("SELECT id FROM uploads WHERE updated<?",(cutoff,))]
+    oci=[r[0] for r in c.execute("SELECT id FROM oci_uploads WHERE updated<?",(cutoff,))]
+    c.executemany("DELETE FROM uploads WHERE id=?",[(x,) for x in old])
+    c.executemany("DELETE FROM oci_uploads WHERE id=?",[(x,) for x in oci])
+    c.execute("DELETE FROM sessions WHERE expires<=?",(now(),))
+    c.execute("DELETE FROM api_tokens WHERE expires<=?",(now(),))
+    c.commit()
+    for i in old:shutil.rmtree(DATA/"uploads"/i,ignore_errors=True)
+    for i in oci:(DATA/"oci-uploads"/i).unlink(missing_ok=True)
+
 def session_hash(token): return hmac.new(PASSWORD.encode(),token.encode(),hashlib.sha256).hexdigest()
 def row(x): return dict(x) if x else None
 def rows(x): return [dict(v) for v in x]
@@ -88,7 +128,7 @@ def text(v,maximum=200,required=False):
     return v.strip()
 def name(v):
     v=text(v,180,True)
-    if v.endswith(".") or re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?",v) or any(x in v for x in '<>:"|?*') or v in {".",".."} or re.search(r'[\\/\x00-\x1f\x7f]',v): fail(400,"Invalid file or folder name")
+    if v.casefold()==".gitdrive-sync.json" or v.endswith(".") or re.fullmatch(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?",v) or any(x in v for x in '<>:"|?*') or v in {".",".."} or re.search(r'[\\/\x00-\x1f\x7f]',v): fail(400,"Invalid file or folder name")
     return v
 def ident(v):
     if not isinstance(v,str) or not re.fullmatch(r"[a-f0-9]{32}",v): fail(400,"Invalid identifier")
@@ -107,6 +147,18 @@ def parent(c,p):
     if p!="":
         if get(c,"files",p)["kind"]!="folder": fail(400,"Parent is not a folder")
     return p
+def depth(c,p):
+    seen=set();total=0
+    while p:
+        if p in seen or total>=MAX_DEPTH:fail(400,"Invalid or overly deep folder hierarchy")
+        seen.add(p);total+=1;p=get(c,"files",p)["parent"]
+    return total
+def node_capacity(c,amount=1):
+    if c.execute("SELECT COUNT(*) FROM files").fetchone()[0]+amount>MAX_NODES:fail(429,"Workspace item limit reached")
+def tree_depth(c,i):
+    return c.execute("WITH RECURSIVE d(id,n) AS (SELECT ?,1 UNION ALL SELECT f.id,d.n+1 FROM files f JOIN d ON f.parent=d.id) SELECT MAX(n) FROM d",(i,)).fetchone()[0]
+def move_depth(c,i,p):
+    if depth(c,p)+tree_depth(c,i)>MAX_DEPTH:fail(400,"Folder depth exceeds limit")
 def collision(c,p,n,exclude=""):
     if c.execute("SELECT 1 FROM files WHERE parent=? AND name=? AND id<>?",(p,n,exclude)).fetchone(): fail(409,"Name already exists")
 def audit(c,a,d): U.record_audit(c,a,d)
@@ -117,24 +169,32 @@ def space(c,size):
 def blob_path(h): return DATA/"blobs"/h
 def store(c,path,h,size):
     dest=blob_path(h)
-    os.replace(path,dest)
+    with open(path,"rb") as f:os.fsync(f.fileno())
+    os.replace(path,dest);fsync_dir(dest.parent)
     c.execute("INSERT OR IGNORE INTO blobs VALUES(?,?)",(h,size))
 def gc(c):
     # Commit reference changes before deleting bytes; orphan files are reconciled on startup.
     dead=[r[0] for r in c.execute("SELECT id FROM blobs WHERE id NOT IN(SELECT blob FROM files WHERE blob IS NOT NULL) AND id NOT IN(SELECT blob FROM artifacts) AND id NOT IN(SELECT blob FROM versions) AND id NOT IN(SELECT blob FROM trash_items WHERE blob IS NOT NULL) AND id NOT IN(SELECT blob FROM trash_versions) AND id NOT IN(SELECT blob FROM shares) AND id NOT IN(SELECT blob FROM oci_blobs) AND id NOT IN(SELECT blob FROM oci_manifests)")]
     c.executemany("DELETE FROM blobs WHERE id=?",[(h,) for h in dead])
     c.commit()
-    for h in dead: blob_path(h).unlink(missing_ok=True)
+    for h in dead:
+        try:blob_path(h).unlink(missing_ok=True)
+        except OSError:LOG.warning("Orphan blob cleanup deferred")
 def mime_for(n): return mimetypes.guess_type(n)[0] or "application/octet-stream"
 def add_file(c,p,n,kind,blob=None,mime=""):
-    parent(c,p); collision(c,p,n); i=uid(); t=now()
+    parent(c,p); collision(c,p,n); node_capacity(c)
+    if depth(c,p)+1>MAX_DEPTH:fail(400,"Folder depth exceeds limit")
+    i=uid(); t=now()
     c.execute("INSERT INTO files(id,parent,name,kind,blob,mime,created,updated) VALUES(?,?,?,?,?,?,?,?)",(i,p,n,kind,blob,mime,t,t))
     audit(c,"file.created",n)
     U.index_one(c,i)
     return get(c,"files",i)
 def from_bytes(c,p,n,b,existing=None):
     parent(c,p)
-    if not existing: collision(c,p,n)
+    if len(b)>MAX_FILE:fail(413,"File exceeds configured per-file limit")
+    free_space(len(b))
+    if not existing: collision(c,p,n);node_capacity(c)
+    if depth(c,p)+1>MAX_DEPTH:fail(400,"Folder depth exceeds limit")
     h=sha(b)
     if not c.execute("SELECT 1 FROM blobs WHERE id=?",(h,)).fetchone(): space(c,len(b))
     with tempfile.NamedTemporaryFile(dir=DATA/"tmp",delete=False) as f:
@@ -169,7 +229,13 @@ def archive_entries(c,ids):
     # Use full drive-relative paths so same-named files from different folders don't collide.
     fs={r["id"]:r for r in list_files(c)}
     def path(i):
-        v=fs[i]; return (path(v["parent"])+"/" if v["parent"] else "")+v["name"]
+        parts=[];seen=set()
+        while i:
+            if i in seen or len(parts)>=MAX_DEPTH:fail(400,"Invalid or overly deep folder hierarchy")
+            seen.add(i);v=fs.get(i)
+            if not v:fail(409,"Broken folder hierarchy")
+            parts.append(v["name"]);i=v["parent"]
+        return "/".join(reversed(parts))
     for i in ids:
         get(c,"files",i)
         for f in descendants(c,i):
@@ -178,6 +244,9 @@ def archive_entries(c,ids):
     return list(out.values())
 def zip_tmp(entries):
     if len(entries)>20000: fail(413,"Archive has too many entries")
+    total=sum(blob_path(h).stat().st_size for _,h in entries if h)
+    if total>MAX_EXPORT:fail(413,"Export exceeds configured logical byte limit")
+    free_space(total+sum(len(n.encode("utf-8"))*2+256 for n,_ in entries))
     p=DATA/"tmp"/(uid()+".zip")
     try:
         with zipfile.ZipFile(p,"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
@@ -215,16 +284,18 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup(); self.connection.settimeout(45)
     def log_message(self,fmt,*args):
-        path=urlsplit(self.path).path
-        LOG.info("%s %s",self.command,"/share/[redacted]" if path.startswith("/share/") else "/dav/[redacted]" if path.startswith("/dav/") else path)
+        # Do not log arbitrary paths, credentials or query data.
+        path=getattr(self,"path","").split("?",1)[0];family=path.split("/",2)[1] if path.startswith("/") else ""
+        LOG.info("%s %s %s",getattr(self,"command","") if getattr(self,"command","") in ("GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS","PROPFIND") else "OTHER",family if family in ("api","v2","dav","share","hooks","health") else "public",getattr(self,"_metric_status",0))
     def send_response(self,code,message=None):
         self._metric_status=code
+        if code>=200:self._response_started=True
         super().send_response(code,message)
     def headers_common(self):
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Referrer-Policy","no-referrer")
-        wasm_policy=" 'wasm-unsafe-eval'" if urlsplit(self.path).path=="/wasm-worker.js" else ""
+        wasm_policy=" 'wasm-unsafe-eval'" if getattr(self,"path","").split("?",1)[0]=="/wasm-worker.js" else ""
         self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'"+wasm_policy+"; worker-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         self.send_header("Permissions-Policy","camera=(), microphone=(), geolocation=()")
         if SECURE: self.send_header("Strict-Transport-Security","max-age=31536000")
@@ -234,6 +305,31 @@ class Handler(BaseHTTPRequestHandler):
         for k,v in (extra or {}).items(): self.send_header(k,v)
         self.end_headers()
         if self.command!="HEAD": self.wfile.write(b)
+    def framing(self):
+        if not self.path.startswith("/") or self.path.startswith("//") or len(self.path)>8192 or re.search(r"[\x00-\x20\x7f]",self.path):fail(400,"Invalid request target")
+        for name in ("Host","Content-Length","Authorization","Cookie","Origin","X-CSRF-Token","Transfer-Encoding","Expect"):
+            if len(self.headers.get_all(name,[]))>1:fail(400,"Ambiguous request header")
+        host=self.headers.get("Host","")
+        if not host or not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?",host):fail(400,"Invalid Host header")
+        try:
+            authority=urlsplit("//"+host); hostname=authority.hostname.lower()
+            if authority.port is not None and not 1<=authority.port<=65535:raise ValueError()
+        except (ValueError,AttributeError):fail(400,"Invalid Host header")
+        allowed=ALLOWED_HOSTS
+        if not allowed and not SECURE and os.getenv("HOST","127.0.0.1") in ("127.0.0.1","localhost","::1") and not os.getenv("DRIVE_IPC_DIR"):
+            allowed={"127.0.0.1","localhost","::1"}
+        # Loopback clients (health checks and local administration) are always available for explicitly configured names.
+        if allowed and host.lower() not in allowed and hostname not in allowed and hostname not in ("localhost","127.0.0.1","::1"):fail(421,"Host not allowed")
+        if self.headers.get("Transfer-Encoding") is not None:fail(400,"Transfer-Encoding is not supported")
+        length=self.headers.get("Content-Length")
+        if length is not None and not re.fullmatch(r"[0-9]{1,10}",length):fail(400,"Invalid Content-Length")
+        if length is not None and int(length)>max(64*1024**2,CHUNK):fail(413,"Request too large")
+        if self.command in ("GET","HEAD") and length is not None and int(length)!=0:fail(400,"Unexpected request body")
+    def handle_expect_100(self):
+        try:self.framing()
+        except Err as e:
+            self.close_connection=True;self.respond(e.status,{"error":e.msg});return False
+        return super().handle_expect_100()
     def body(self,limit=1024*1024):
         if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length",[]))!=1: fail(400,"Unsupported transfer encoding or ambiguous Content-Length")
         try: n=int(self.headers.get("Content-Length","-1"))
@@ -243,15 +339,15 @@ class Handler(BaseHTTPRequestHandler):
         if len(b)!=n: fail(400,"Incomplete body")
         return b
     def js(self):
-        try: v=json.loads(self.body())
-        except (ValueError,UnicodeError): fail(400,"Invalid JSON")
+        try: v=strict_json(self.body())
+        except (ValueError,UnicodeError,RecursionError): fail(400,"Invalid JSON")
         if not isinstance(v,dict): fail(400,"Expected an object")
         return v
     def session(self,c):
         try:
             cookie=SimpleCookie(self.headers.get("Cookie","")); token=cookie["drive_session"].value
             x=c.execute("SELECT * FROM sessions WHERE hash=? AND expires>?",(session_hash(token),now())).fetchone()
-        except (KeyError,ValueError): x=None
+        except (KeyError,ValueError,UnicodeError): x=None
         if not x: fail(401,"Sign in required")
         return x
     def cookie(self,t,maxage): return f"drive_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age={maxage}"+("; Secure" if SECURE else "")
@@ -267,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
             size=os.fstat(f.fileno()).st_size; start=0; end=size-1; status=200
             r=self.headers.get("Range")
             if r:
-                m=re.fullmatch(r"bytes=(\d*)-(\d*)",r)
+                m=re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})",r)
                 if not m or not (m[1] or m[2]) or not size:
                     self.respond(416,{"error":"Invalid range"},{"Content-Range":f"bytes */{size}"}); return
                 if m[1]: start=int(m[1]); end=min(int(m[2]),end) if m[2] else end
@@ -287,10 +383,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b); left-=len(b)
         finally: f.close()
     def dispatch(self):
-        u=urlsplit(self.path); p=u.path; q=parse_qs(u.query); method=self.command
+        try:u=urlsplit(self.path);p=u.path;q=parse_qs(u.query,max_num_fields=100)
+        except ValueError:fail(400,"Invalid request query")
+        method=self.command
         if method in ("GET","HEAD") and p in ("/","/app.js","/ultimate.js","/v6.js","/v7.js","/sync.html","/sync-offline.js","/vault-crypto.js","/wasm-worker.js","/v6.css","/style.css","/ultimate.css","/favicon.svg","/manifest.webmanifest","/sw.js","/icon-192.png","/icon-512.png"):
             f=BASE/"public"/("index.html" if p=="/" else p[1:]); return self.respond(200,f.read_bytes(),ctype="application/manifest+json; charset=utf-8" if p=="/manifest.webmanifest" else mime_for(f.name))
-        if method=="GET" and p=="/health": return self.respond(200,{"status":"ok","version":"7.0.0"})
+        if method=="GET" and p=="/health": return self.respond(200,{"status":"ok","version":VERSION})
         if p=="/v2" or p.startswith("/v2/"): return R.registry(self,p,q,method)
         if p=="/dav" or p.startswith("/dav/"): return V.dav(self,p,method)
         if p.startswith("/share/"): return U.share_access(self,p,method)
@@ -355,7 +453,7 @@ class Handler(BaseHTTPRequestHandler):
                 if op=="verify":
                     with path.open("rb") as stream: actual=file_digest(stream,"sha256").hexdigest()
                     return self.respond(200,{"expected":f["blob"],"actual":actual,"verified":actual==f["blob"]})
-                if table=="files": c.execute("UPDATE files SET opened=? WHERE id=?",(now(),i))
+                if table=="files": c.execute("UPDATE files SET opened=? WHERE id=?",(now(),i));c.commit()
                 if op=="preview":
                     if path.stat().st_size>1024**2: fail(413,"Text preview limited to 1 MiB")
                     try: content=path.read_bytes().decode()
@@ -396,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
                     z.writestr("build.json",json.dumps(manifest,indent=2)); z.writestr("proof.json",json.dumps(proof,indent=2))
             try: return self.download(temp,"build-"+b["version"]+".zip","application/zip")
             finally: temp.unlink(missing_ok=True)
-        m=re.fullmatch(r"/api/uploads/([a-f0-9]{32})/parts/(\d+)",p)
+        m=re.fullmatch(r"/api/uploads/([a-f0-9]{32})/parts/([0-9]{1,10})",p)
         if m and method=="PUT":
             i,idx=m[1],int(m[2]); b=self.body(CHUNK); h=sha(b)
             if self.headers.get("X-Chunk-SHA256")!=h: fail(400,"Chunk checksum mismatch")
@@ -406,7 +504,10 @@ class Handler(BaseHTTPRequestHandler):
                 prior=c.execute("SELECT sha256 FROM parts WHERE upload=? AND idx=?",(i,idx)).fetchone()
                 if prior and prior[0]!=h: fail(409,"Chunk already exists with different bytes")
                 dest=DATA/"uploads"/i/str(idx)
-                tmp=dest.with_suffix(".tmp"); tmp.write_bytes(b); os.replace(tmp,dest)
+                free_space(len(b))
+                tmp=dest.with_suffix(".tmp")
+                with tmp.open("wb") as stream:stream.write(b);stream.flush();os.fsync(stream.fileno())
+                os.replace(tmp,dest);fsync_dir(dest.parent)
                 c.execute("INSERT OR IGNORE INTO parts VALUES(?,?,?,?)",(i,idx,len(b),h))
                 c.execute("UPDATE uploads SET updated=? WHERE id=?",(now(),i))
             return self.respond(200,{"sha256":h,"index":idx})
@@ -415,6 +516,8 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK,db() as c:
                 pa=parent(c,d.get("parent","")); collision(c,pa,n)
                 if c.execute("SELECT 1 FROM uploads WHERE parent=? AND name=?",(pa,n)).fetchone(): fail(409,"Upload already pending: resume or cancel it")
+                if c.execute("SELECT COUNT(*) FROM uploads").fetchone()[0]>=MAX_UPLOADS:fail(429,"Too many pending uploads")
+                if depth(c,pa)+1>MAX_DEPTH:fail(400,"Folder depth exceeds limit")
                 space(c,size); i=uid(); (DATA/"uploads"/i).mkdir(mode=0o700); t=now()
                 c.execute("INSERT INTO uploads VALUES(?,?,?,?,?,?,?)",(i,pa,n,size,mime_for(n),t,t)); out=upload_info(c,i)
             return self.respond(201,out)
@@ -431,6 +534,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.js(); parent(c,u["parent"]); collision(c,u["parent"],u["name"])
                 parts=rows(c.execute("SELECT * FROM parts WHERE upload=? ORDER BY idx",(i,)))
                 if len(parts)!=(u["size"]+CHUNK-1)//CHUNK: fail(409,"Missing chunks")
+                node_capacity(c);free_space(u["size"])
                 h=hashlib.sha256(); total=0; temp=DATA/"tmp"/uid()
                 try:
                     with temp.open("wb") as f:
@@ -478,7 +582,7 @@ class Handler(BaseHTTPRequestHandler):
                 pa=parent(c,d.get("parent",""))
                 for f in roots:
                     if pa in {x["id"] for x in descendants(c,f["id"])}: fail(400,"Cannot move into a selected folder")
-                    collision(c,pa,f["name"],f["id"])
+                    move_depth(c,f["id"],pa);collision(c,pa,f["name"],f["id"])
                     c.execute("UPDATE files SET parent=?,updated=? WHERE id=?",(pa,now(),f["id"]))
                 audit(c,"file.bulk_moved",str(len(roots))+" items")
                 return {"moved":len(roots)}
@@ -503,6 +607,7 @@ class Handler(BaseHTTPRequestHandler):
             if m=="PATCH":
                 n=name(d.get("name",f["name"])); pa=parent(c,d.get("parent",f["parent"])); collision(c,pa,n,i)
                 if pa in {x["id"] for x in descendants(c,i)}: fail(400,"Cannot move a folder into itself or a descendant")
+                move_depth(c,i,pa)
                 st=d.get("starred",bool(f["starred"]))
                 if type(st) is not bool: fail(400,"Invalid starred value")
                 c.execute("UPDATE files SET name=?,parent=?,starred=?,updated=? WHERE id=?",(n,pa,int(st),now(),i))
@@ -556,30 +661,51 @@ class Handler(BaseHTTPRequestHandler):
                 audit(c,"build.updated",b["version"]+" "+st); return get(c,"builds",i)
         fail(404,"Unknown endpoint")
     def handle_request(self):
-        started=time.monotonic(); self._metric_status=500
+        started=time.monotonic(); self._metric_status=500;self._response_started=False
         try:
             U.ACTOR.username,U.ACTOR.role="anonymous","viewer"
             self.close_connection=True
-            if self.command in ("GET","HEAD") and (self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length","0")!="0"): fail(400,"Unexpected request body")
+            self.framing()
             self.dispatch()
         except Err as e:
             self.close_connection=True
-            self.respond(e.status,{"error":e.msg})
+            if not self._response_started:self.respond(e.status,{"error":e.msg})
         except sqlite3.IntegrityError:
-            self.close_connection=True; self.respond(409,{"error":"Conflicting or duplicate record"})
+            self.close_connection=True
+            if not self._response_started:self.respond(409,{"error":"Conflicting or duplicate record"})
         except (BrokenPipeError,ConnectionResetError,TimeoutError): self.close_connection=True
         except Exception:
             LOG.exception("Request failed"); self.close_connection=True
-            try: self.respond(500,{"error":"Internal server error"})
+            try:
+                if not self._response_started:self.respond(500,{"error":"Internal server error"})
             except OSError: pass
         finally:
             try: V.metric(self.command,self.path,self._metric_status,(time.monotonic()-started)*1000)
             except Exception: pass
     do_GET=do_HEAD=do_POST=do_PATCH=do_PUT=do_DELETE=do_PROPFIND=do_OPTIONS=handle_request
+class BoundedHTTPServer(ThreadingHTTPServer):
+    request_queue_size=64
+    daemon_threads=True
+    def __init__(self,*args,**kwargs):
+        self.slots=threading.BoundedSemaphore(32)
+        super().__init__(*args,**kwargs)
+    def process_request(self,request,address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.settimeout(1);request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:pass
+            self.shutdown_request(request);return
+        try:super().process_request(request,address)
+        except BaseException:self.slots.release();raise
+    def process_request_thread(self,request,address):
+        try:super().process_request_thread(request,address)
+        finally:self.slots.release()
 def main():
-    if len(PASSWORD)<12: sys.exit("Set DRIVE_PASSWORD to a strong password of at least 12 characters.")
-    if not 0<MAX_FILE<=QUOTA: sys.exit("Invalid storage limits")
+    if not 12<=len(PASSWORD)<=512: sys.exit("Set DRIVE_PASSWORD to a strong password of at least 12 characters.")
+    if not 0<MAX_FILE<=QUOTA or not 1<=MAX_UPLOADS<=1000 or not 1<=MAX_NODES<=50000 or not 1<=MAX_DEPTH<=100 or MAX_EXPORT<=0: sys.exit("Invalid storage limits")
     os.umask(0o077); logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
+    try:owner=lock_data()
+    except RuntimeError as e:sys.exit(str(e))
     init(); U.start_worker(); host=os.getenv("HOST","127.0.0.1"); port=int(os.getenv("PORT","8080"))
     ipc=os.getenv("DRIVE_IPC_DIR","")
     if ipc:
@@ -587,8 +713,8 @@ def main():
         # with request IDs framed over the child process pipes.
         import ipc_transport
         return ipc_transport.run(sys.modules[__name__],Path(ipc))
-    server=ThreadingHTTPServer((host,port),Handler); server.daemon_threads=True
-    print(f"CodesbyFebin GitDrive Workspace Ultimate 7.0 listening on http://{host}:{port}",flush=True)
+    server=BoundedHTTPServer((host,port),Handler); server.daemon_threads=True
+    print(f"CodesbyFebin GitDrive Workspace Ultimate {VERSION} listening on http://{host}:{port}",flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: server.server_close()

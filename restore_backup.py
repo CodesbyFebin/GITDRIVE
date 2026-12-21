@@ -4,9 +4,9 @@ from hashutil import file_digest
 import hashlib, json, zipfile, sqlite3, tempfile, shutil, os, re, argparse
 from pathlib import Path
 def restore(archive,destination,expected_sha256=None):
-    if expected_sha256:
-        with open(archive,"rb") as source:actual=file_digest(source,"sha256").hexdigest()
-        if actual!=expected_sha256:raise ValueError("Trusted archive SHA-256 mismatch")
+    if not isinstance(expected_sha256,str) or not re.fullmatch(r"[a-f0-9]{64}",expected_sha256):raise ValueError("Separately trusted backup SHA-256 is required")
+    with open(archive,"rb") as source:actual=file_digest(source,"sha256").hexdigest()
+    if actual!=expected_sha256:raise ValueError("Trusted archive SHA-256 mismatch")
     dst=Path(destination).resolve()
     if dst.exists():raise ValueError("Destination must not exist; restore to a new directory")
     dst.parent.mkdir(parents=True,exist_ok=True)
@@ -50,9 +50,10 @@ def restore(archive,destination,expected_sha256=None):
             actual={row[0]:row[1] for row in c.execute("SELECT id,size FROM blobs")}
             if actual!={x["id"]:x["size"] for x in blobs}:raise ValueError("Database blob inventory differs")
         finally:c.close()
-        os.replace(work,dst)
+        if dst.exists() or dst.is_symlink():raise ValueError("Destination appeared during restore")
+        os.rename(work,dst)
     return {"restored":True,"path":str(dst),"blobs":len(blobs),"previous_signing_key":m["public_key_fingerprint"],"note":"Signing private key not included; reinstall protected original key separately or generate a new identity on startup."}
 if __name__=="__main__":
-    p=argparse.ArgumentParser();p.add_argument("archive");p.add_argument("destination");p.add_argument("--sha256",help="Trusted checksum from separately retained backup record");a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("archive");p.add_argument("destination");p.add_argument("--sha256",required=True,help="Trusted checksum from separately retained backup record");a=p.parse_args()
     try:print(json.dumps(restore(a.archive,a.destination,a.sha256),indent=2))
     except Exception as e:p.exit(1,"Restore refused: "+str(e)+"\n")

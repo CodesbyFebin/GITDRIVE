@@ -14,7 +14,7 @@ def initialize(server,u,v,c):
  S,U,V=server,u,v;c.executescript(SCHEMA);R.init(server,c)
  c.execute("UPDATE v7_operations SET status='uncertain',result=?,updated=? WHERE status='running'",(json.dumps({"error":"Interrupted execution; reconcile before retrying"}),S.now()))
  c.execute("PRAGMA user_version=7")
-def canonical(x):return json.dumps(x,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
+def canonical(x):return json.dumps(x,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode()
 def decode(s,limit=512*1024):
  if not isinstance(s,str) or len(s)>limit*2:S.fail(400,"Invalid evidence")
  try:b=base64.b64decode(s,validate=True)
@@ -30,11 +30,11 @@ def artifact(c,id):
  return dict(a)
 def exact_statement(payload,sha):
  try:
-  j=json.loads(payload);
+  j=S.strict_json(payload);
   if j["_type"]!="https://in-toto.io/Statement/v1" or j["predicateType"]!="https://slsa.dev/provenance/v1":raise ValueError()
   if not (isinstance(j["predicate"],dict) and isinstance(j["predicate"].get("buildDefinition"),dict) and isinstance(j["predicate"].get("runDetails"),dict)):raise ValueError()
-  if not any(isinstance(s,dict) and s.get("digest",{}).get("sha256")==sha for s in j["subject"]):raise ValueError()
- except (ValueError,TypeError,KeyError,AssertionError,AttributeError):S.fail(400,"SLSA statement must bind the actual artifact digest and contain v1 provenance")
+  if not isinstance(j["subject"],list) or not j["subject"] or not any(isinstance(s,dict) and s.get("digest",{}).get("sha256")==sha for s in j["subject"]):raise ValueError()
+ except (ValueError,TypeError,KeyError,AssertionError,AttributeError,UnicodeError,RecursionError):S.fail(400,"SLSA statement must bind the actual artifact digest and contain v1 provenance")
  return j
 def attest(c,d):
  a=artifact(c,d.get("artifact"));sha=a["blob"];mode=d.get("mode");e=d.get("evidence")
@@ -58,6 +58,10 @@ def attest(c,d):
    statement=exact_statement(payload,sha)
    pt=pt.encode();pae=b"DSSEv1 "+str(len(pt)).encode()+b" "+pt+b" "+str(len(payload)).encode()+b" "+payload
    (p/"key.pem").write_bytes(key);(p/"pae").write_bytes(pae);verified=False
+   try:
+    der=subprocess.run(["openssl","pkey","-pubin","-in",str(p/"key.pem"),"-outform","DER"],check=True,capture_output=True,timeout=10).stdout
+    if len(der)!=44 or not der.startswith(bytes.fromhex("302a300506032b6570032100")):S.fail(503,"Pinned public key is not Ed25519")
+   except (OSError,subprocess.SubprocessError):S.fail(503,"Invalid pinned attestation key")
    for sig in sigs:
     if not isinstance(sig,dict):continue
     raw=decode(sig.get("sig"),64)
@@ -107,11 +111,11 @@ def cfg(provider):
  return []
 def config_stamp(provider):
  # Bind target parameters without exposing secrets; credential rotation invalidates old proposals.
- return hashlib.sha256(canonical(cfg(provider))).hexdigest()
+ return hmac.new(S.PASSWORD.encode(),canonical(cfg(provider)),hashlib.sha256).hexdigest()
 def prepare_deploy(c,d):
  provider=d.get("provider")
  if provider not in ("coolify","dokploy","hostinger"):S.fail(400,"Unknown deployment provider")
- if not all(cfg(provider)):S.fail(503,"Deployment provider not configured")
+ if not cfg(provider) or not all(cfg(provider)):S.fail(503,"Deployment provider not configured")
  b=V.build(c,d.get("build"))
  if b["status"]!="production" or b["environment"]!="production":S.fail(409,"Select a promoted production release")
  U.verify_artifacts(b);a=artifact(c,d.get("artifact"))
@@ -197,14 +201,16 @@ def operation(h,d,kind):
    if not sandbox_config():S.fail(503,"Sandbox runner not configured")
    payload={"code":S.text(d.get("code"),16384,True),"image":os.getenv("SANDBOX_IMAGE")}
   else:S.fail(400,"Unknown operation")
+  if c.execute("SELECT COUNT(*) FROM v7_operations WHERE status IN ('pending','running')").fetchone()[0]>=100:S.fail(429,"Too many pending operations")
   i=S.uid();stamp=S.sha(canonical(payload));t=S.now();c.execute("INSERT INTO v7_operations VALUES(?,?,?,?,?,?,?,?,?)",(i,kind,canonical(payload).decode(),stamp,"pending","{}",U.actor(),t,t));S.audit(c,"v7.proposed",kind+" "+i)
   return operation_row(c,i)
 def execute(i,d):
  U.require_admin()
  with S.LOCK,S.db() as c:
   r=operation_row(c,i)
-  if r["status"]!="pending":S.fail(409,"Operation already processed")
+  if r["status"]!="pending" or r["created"]<S.now()-86400000:S.fail(409,"Operation already processed or expired")
   if d.get("confirm") is not True or d.get("payload_sha256")!=r["payload_sha256"]:S.fail(409,"Confirm exact proposal digest")
+  if S.sha(canonical(r["payload"]))!=r["payload_sha256"]:S.fail(409,"Stored proposal digest mismatch")
   if r["kind"]=="sandbox" and r["payload"]["image"]!=os.getenv("SANDBOX_IMAGE"):S.fail(409,"Sandbox image changed; propose again")
   c.execute("UPDATE v7_operations SET status='running',updated=? WHERE id=?",(S.now(),i));S.audit(c,"v7.confirmed",i)
  try:
