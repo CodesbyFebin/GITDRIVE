@@ -1,0 +1,60 @@
+GitDrive Workspace Ultimate 6.0 — CodesbyFebin
+Verification performed 21 December 2026 (local test environment)
+Python 3.12.16 | Node v24.24.0 | OpenSSL 3.5.10 | Chromium 158.0.8127.0
+Inputs: exact original 5.0 ZIP verified against previous published SHA256SUMS.
+5.0 ZIP SHA-256: 4bd08f4ad3e11177e8659fbf459f40f4e431b5e3b1a2a360aaa4dab0da6f9108
+No live provider credentials were used.
+=== Full API integration suite (real subprocess HTTP, temp SQLite and actual files) ===
+test_atomic_bulk_move_delete (test_api.Integration.test_atomic_bulk_move_delete) ... ok
+test_auth_security (test_api.Integration.test_auth_security) ... ok
+test_build_snapshot_promotion (test_api.Integration.test_build_snapshot_promotion) ... ok
+test_drive_persistence_edit_move (test_api.Integration.test_drive_persistence_edit_move) ... ok
+test_quota_and_rollback (test_api.Integration.test_quota_and_rollback) ... ok
+test_upload_resume_and_integrity (test_api.Integration.test_upload_resume_and_integrity) ... ok
+test_zip_preview_export (test_api.Integration.test_zip_preview_export) ... ok
+test_history_tags_comments_search_trash_restore (test_ultimate.Ultimate.test_history_tags_comments_search_trash_restore) ... ok
+test_jobs_backup_restore_integrity_and_schedules (test_ultimate.Ultimate.test_jobs_backup_restore_integrity_and_schedules) ... ok
+test_parallel_chunks_and_persistence (test_ultimate.Ultimate.test_parallel_chunks_and_persistence) ... ok
+test_pwa_shell (test_ultimate.Ultimate.test_pwa_shell) ... ok
+test_release_signature_merkle_tamper (test_ultimate.Ultimate.test_release_signature_merkle_tamper) ... ok
+test_roles_revocation_and_admin_boundaries (test_ultimate.Ultimate.test_roles_revocation_and_admin_boundaries) ... ok
+test_share_snapshot_revoke_expiry (test_ultimate.Ultimate.test_share_snapshot_revoke_expiry) ... ok
+test_signed_webhook_and_provider_fail_closed (test_ultimate.Ultimate.test_signed_webhook_and_provider_fail_closed) ... ok
+test_tokens_and_real_cli_mcp (test_ultimate.Ultimate.test_tokens_and_real_cli_mcp) ... ok
+test_upgrade_from_v2_database (test_ultimate.Ultimate.test_upgrade_from_v2_database) ... ok
+test_approval_exact_payload_and_once (test_v6.Ultimate6.test_approval_exact_payload_and_once) ... ok
+test_dav_read_only (test_v6.Ultimate6.test_dav_read_only) ... ok
+test_editor_proposal_admin_review_viewer_denied (test_v6.Ultimate6.test_editor_proposal_admin_review_viewer_denied) ... ok
+test_editor_seo_code_sbom_and_agents (test_v6.Ultimate6.test_editor_seo_code_sbom_and_agents) ... ok
+test_intake_checksum_zip_build_and_staging (test_v6.Ultimate6.test_intake_checksum_zip_build_and_staging) ... ok
+test_metrics_and_configuration_fail_closed (test_v6.Ultimate6.test_metrics_and_configuration_fail_closed) ... ok
+test_promotion_release_diff_proof (test_v6.Ultimate6.test_promotion_release_diff_proof) ... ok
+test_unsafe_zip_and_nonzip_gate (test_v6.Ultimate6.test_unsafe_zip_and_nonzip_gate) ... ok
+test_v5_migration_and_interrupted_approval (test_v6.Ultimate6.test_v5_migration_and_interrupted_approval) ... ok
+
+----------------------------------------------------------------------
+Ran 26 tests in 16.686s
+
+OK
+
+=== Actual crypto / WASM Node tests ===
+✔ actual AES-GCM/PBKDF2 roundtrip, random salts and wrong passphrase rejection (901.548291ms)
+✔ invalid algorithm and short passwords rejected (0.842424ms)
+✔ real WebAssembly compile, instantiate and numeric export invocation (6.297546ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1101.76945
+
+=== Playwright + actual Chromium ===
+PASS: Chromium login, folder, text, preview, SHA-256, 4 MiB+ upload, project, build, production promotion, ZIP download, signed proof, content search, queued job, editor diff/save, encryption/decryption, intake, approval, agents, SBOM, metrics, integration hub, responsive layout.
+PASS: Pages workbench actual SHA-256, encryption/decryption, WASM and mobile layout.
+Full-stack browser test also executed a real import-free WASM add module returning 42.
+Initial system launcher /usr/bin/chromium failed (binary missing). Alternate /tmp/chromium actually ran Chromium; initial mobile overflow and a form initialization race were identified and fixed. Final full-stack and static Pages E2E passed. No simulated production integrations.
+Python compile and all public/pages JS syntax checks: PASS.
+Coverage: 17 previous + 9 new Python tests; 3 real Node tests; 2 browser E2E suites.
+Not verified: real external GitHub account writes from application, configured LLM inference, S3 provider service, outbound HTTPS webhook delivery, hosting of private full-stack app, production load, independent security review. GitHub Pages is static; local workbench browser tested.

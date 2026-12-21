@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Private file and release vault"><title>GitDrive Ultimate 6.0 · CodesbyFebin</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/ultimate.css"><link rel="stylesheet" href="/v6.css"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101b29"><script defer src="/app.js"></script><script defer src="/ultimate.js"></script><script defer src="/vault-crypto.js"></script><script defer src="/v6.js"></script></head>
+<body>
+<div id="login" class="login-screen" hidden>
+  <section class="login-card"><div class="brand"><span class="logo">GD</span><div>GitDrive <b>Ultimate 6.0</b><small>CodesbyFebin · Private workspace</small></div></div><h1>Welcome back</h1><p>Sign in to your private workspace.</p><form id="login-form"><label>Username<input name="username" autocomplete="username" value="admin" required></label><label>Workspace password<input type="password" name="password" required autocomplete="current-password" autofocus></label><button class="primary" type="submit">Sign in</button><p class="error" id="login-error" role="alert"></p></form><small>Your administrator configures the password on the server.</small></section>
+</div>
+<div id="app" class="shell" hidden>
+<aside class="sidebar" id="sidebar">
+  <div class="brand"><span class="logo">GD</span><div>GitDrive <b>Ultimate 6.0</b><small>CodesbyFebin</small></div></div>
+  <button class="primary wide" data-action="upload">＋ Upload files</button>
+  <nav aria-label="Workspace navigation">
+    <div class="nav-label">WORKSPACE</div>
+    <button data-view="dashboard"><span class="nav-icon" aria-hidden="true">▦</span>Overview</button>
+    <button data-view="files"><span class="nav-icon" aria-hidden="true">▱</span>All files</button>
+    <button data-view="recent"><span class="nav-icon" aria-hidden="true">◷</span>Recent</button>
+    <button data-view="starred"><span class="nav-icon" aria-hidden="true">☆</span>Starred</button>
+    <button data-view="uploads"><span class="nav-icon" aria-hidden="true">⇧</span>Transfers</button>
+    <button data-view="content-search"><span class="nav-icon" aria-hidden="true">⌕</span>Content search</button>
+    <button data-view="trash"><span class="nav-icon" aria-hidden="true">⌫</span>Recycle bin</button>
+    <div class="nav-label">RELEASE MANAGEMENT</div>
+    <button data-view="projects"><span class="nav-icon" aria-hidden="true">◇</span>Projects</button>
+    <button data-view="builds"><span class="nav-icon" aria-hidden="true">⬡</span>Builds</button>
+    <button data-admin data-view="github"><span class="nav-icon" aria-hidden="true">↗</span>GitHub import</button>
+    <button data-admin data-view="github-control"><span class="nav-icon" aria-hidden="true">↗</span>GitHub command center</button>
+    <div class="nav-label" data-admin>CONTROL PLANE</div>
+    <button data-admin data-view="ai"><span class="nav-icon" aria-hidden="true">✧</span>AI assistant</button>
+    <button data-admin data-view="automation"><span class="nav-icon" aria-hidden="true">◈</span>Jobs & backups</button>
+    <button data-admin data-view="members"><span class="nav-icon" aria-hidden="true">♙</span>Team & API tokens</button>
+    <button data-admin data-view="shares"><span class="nav-icon" aria-hidden="true">↗</span>Shared links</button>
+    <div class="nav-label">ULTIMATE TOOLKIT</div>
+    <button data-view="editor"><span class="nav-icon" aria-hidden="true">⌨</span>Developer editor</button>
+    <button data-view="vault-tools"><span class="nav-icon" aria-hidden="true">▣</span>Storage & encryption</button>
+    <button data-view="release-lab"><span class="nav-icon" aria-hidden="true">◈</span>Release evidence lab</button>
+    <button data-view="intake"><span class="nav-icon" aria-hidden="true">✓</span>Package intake & staging</button>
+    <button data-view="approvals"><span class="nav-icon" aria-hidden="true">◇</span>Approval center</button>
+    <button data-view="agents"><span class="nav-icon" aria-hidden="true">✧</span>Agent center</button>
+    <button data-view="observability"><span class="nav-icon" aria-hidden="true">◉</span>Observability</button>
+    <button data-view="ecosystem"><span class="nav-icon" aria-hidden="true">↗</span>Integration hub</button>
+    <button data-view="audit"><span class="nav-icon" aria-hidden="true">◉</span>Activity</button>
+  </nav>
+  <div class="storage"><div class="storage-head"><span>Storage</span><span id="storage-percent">0%</span></div><progress id="storage-progress" value="0" max="100"></progress><small id="storage-label">Loading…</small></div>
+  <button data-action="logout" class="logout">Sign out</button>
+</aside>
+<main>
+<header class="topbar"><button data-action="mobile" class="icon-button mobile" aria-label="Open navigation">☰</button><div class="crumb">Workspace <span>/</span> <strong id="header-title">Overview</strong></div><label class="search"><span>⌕</span><input id="search" placeholder="Search workspace…" aria-label="Search workspace"></label><button class="icon-button" data-action="refresh" aria-label="Refresh">↻</button><span class="avatar" id="identity-badge" title="Workspace user">AD</span></header>
+<div class="content" id="content" tabindex="-1"></div>
+</main>
+</div>
+<input id="file-picker" type="file" multiple hidden>
+<dialog id="modal"><div class="dialog-header"><h2 id="modal-title"></h2><button class="icon-button" id="modal-close" aria-label="Close dialog">×</button></div><div id="modal-content"></div></dialog>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+</body></html>

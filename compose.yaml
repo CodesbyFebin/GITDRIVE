@@ -1,0 +1,21 @@
+services:
+  gitdrive:
+    build:
+      context: .
+      args:
+        ENABLE_S3: ${ENABLE_S3:-0}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - drive-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  drive-data:

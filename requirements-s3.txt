@@ -1,0 +1,2 @@
+# Optional provider adapter only. Not needed for local core.
+boto3>=1.35,<2

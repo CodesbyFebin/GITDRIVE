@@ -1,0 +1,7 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');globalThis.crypto=require('node:crypto').webcrypto;
+const vault=require('../public/vault-crypto.js');
+test('actual AES-GCM/PBKDF2 roundtrip, random salts and wrong passphrase rejection',async()=>{const password='a long test passphrase',text='Encrypted actual bytes: മലയാളം';const a=await vault.encrypt(text,password),b=await vault.encrypt(text,password);assert.notEqual(a,b);assert(!a.includes(text));assert.equal(await vault.decrypt(a,password),text);await assert.rejects(vault.decrypt(a,'incorrect password 123'));let t=JSON.parse(a);t.ciphertext=(t.ciphertext[0]==='A'?'B':'A')+t.ciphertext.slice(1);await assert.rejects(vault.decrypt(JSON.stringify(t),password));});
+test('invalid algorithm and short passwords rejected',async()=>{await assert.rejects(vault.encrypt('test','short'));await assert.rejects(vault.decrypt('{"format":"invalid"}','long password test'));});
+
+const runWasm=require('../public/wasm-worker.js');
+test('real WebAssembly compile, instantiate and numeric export invocation',async()=>{const bin=Uint8Array.from([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]);assert.deepEqual(await runWasm(bin.buffer,'add',[17,25]),{export:'add',result:'42',result_type:'number'});await assert.rejects(runWasm(bin.buffer,'missing',[]));await assert.rejects(runWasm(new ArrayBuffer(4),'add',[]));});
