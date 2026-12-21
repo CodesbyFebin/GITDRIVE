@@ -8,6 +8,8 @@ from http.cookies import SimpleCookie
 from contextlib import contextmanager
 import ultimate as U
 import v6 as V
+import v7 as W
+import registry as R
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.getenv("DRIVE_DATA", str(BASE / "data"))).resolve()
@@ -51,6 +53,7 @@ def init():
         c.execute("PRAGMA journal_mode=WAL")
         U.initialize(sys.modules[__name__],c)
         V.initialize(sys.modules[__name__],U,c)
+        W.initialize(sys.modules[__name__],U,V,c)
     # Ephemeral ZIP/assembly files and abandoned parts after a service crash.
     for p in (DATA/"tmp").iterdir():
         if p.is_file(): p.unlink()
@@ -107,7 +110,7 @@ def collision(c,p,n,exclude=""):
     if c.execute("SELECT 1 FROM files WHERE parent=? AND name=? AND id<>?",(p,n,exclude)).fetchone(): fail(409,"Name already exists")
 def audit(c,a,d): U.record_audit(c,a,d)
 def usage(c): return c.execute("SELECT COALESCE(SUM(size),0) FROM blobs").fetchone()[0]
-def reserved(c): return c.execute("SELECT COALESCE(SUM(size),0) FROM uploads").fetchone()[0]
+def reserved(c): return c.execute("SELECT (SELECT COALESCE(SUM(size),0) FROM uploads)+(SELECT COALESCE(SUM(size),0) FROM oci_uploads)").fetchone()[0]
 def space(c,size): 
     if usage(c)+reserved(c)+size>QUOTA: fail(413,"Storage quota exceeded")
 def blob_path(h): return DATA/"blobs"/h
@@ -117,7 +120,7 @@ def store(c,path,h,size):
     c.execute("INSERT OR IGNORE INTO blobs VALUES(?,?)",(h,size))
 def gc(c):
     # Commit reference changes before deleting bytes; orphan files are reconciled on startup.
-    dead=[r[0] for r in c.execute("SELECT id FROM blobs WHERE id NOT IN(SELECT blob FROM files WHERE blob IS NOT NULL) AND id NOT IN(SELECT blob FROM artifacts) AND id NOT IN(SELECT blob FROM versions) AND id NOT IN(SELECT blob FROM trash_items WHERE blob IS NOT NULL) AND id NOT IN(SELECT blob FROM trash_versions) AND id NOT IN(SELECT blob FROM shares)")]
+    dead=[r[0] for r in c.execute("SELECT id FROM blobs WHERE id NOT IN(SELECT blob FROM files WHERE blob IS NOT NULL) AND id NOT IN(SELECT blob FROM artifacts) AND id NOT IN(SELECT blob FROM versions) AND id NOT IN(SELECT blob FROM trash_items WHERE blob IS NOT NULL) AND id NOT IN(SELECT blob FROM trash_versions) AND id NOT IN(SELECT blob FROM shares) AND id NOT IN(SELECT blob FROM oci_blobs) AND id NOT IN(SELECT blob FROM oci_manifests)")]
     c.executemany("DELETE FROM blobs WHERE id=?",[(h,) for h in dead])
     c.commit()
     for h in dead: blob_path(h).unlink(missing_ok=True)
@@ -284,9 +287,10 @@ class Handler(BaseHTTPRequestHandler):
         finally: f.close()
     def dispatch(self):
         u=urlsplit(self.path); p=u.path; q=parse_qs(u.query); method=self.command
-        if method in ("GET","HEAD") and p in ("/","/app.js","/ultimate.js","/v6.js","/vault-crypto.js","/wasm-worker.js","/v6.css","/style.css","/ultimate.css","/favicon.svg","/manifest.webmanifest","/sw.js","/icon-192.png","/icon-512.png"):
+        if method in ("GET","HEAD") and p in ("/","/app.js","/ultimate.js","/v6.js","/v7.js","/sync.html","/sync-offline.js","/vault-crypto.js","/wasm-worker.js","/v6.css","/style.css","/ultimate.css","/favicon.svg","/manifest.webmanifest","/sw.js","/icon-192.png","/icon-512.png"):
             f=BASE/"public"/("index.html" if p=="/" else p[1:]); return self.respond(200,f.read_bytes(),ctype="application/manifest+json; charset=utf-8" if p=="/manifest.webmanifest" else mime_for(f.name))
-        if method=="GET" and p=="/health": return self.respond(200,{"status":"ok","version":"6.0.0"})
+        if method=="GET" and p=="/health": return self.respond(200,{"status":"ok","version":"7.0.0"})
+        if p=="/v2" or p.startswith("/v2/"): return R.registry(self,p,q,method)
         if p=="/dav" or p.startswith("/dav/"): return V.dav(self,p,method)
         if p.startswith("/share/"): return U.share_access(self,p,method)
         if p=="/hooks/github" and method=="POST": return U.webhook(self)
@@ -317,6 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,{"ok":True},{"Set-Cookie":self.cookie("",0)})
         if U.dispatch(self,p,q,method): return
         if V.dispatch(self,p,q,method): return
+        if W.dispatch(self,p,q,method): return
         if p=="/api/state" and method=="GET":
             with db() as c:
                 return self.respond(200,{"files":list_files(c),"projects":rows(c.execute("SELECT * FROM projects ORDER BY name")),"builds":list_builds(c),"uploads":[upload_info(c,r[0]) for r in c.execute("SELECT id FROM uploads ORDER BY created DESC")],"audit":rows(c.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 100")),"usage":usage(c),"reserved":reserved(c),"quota":QUOTA,"max_file":MAX_FILE,"chunk_size":CHUNK,"github_token_configured":bool(TOKEN),**U.state_extension(c)})
@@ -576,7 +581,7 @@ def main():
     os.umask(0o077); logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     init(); U.start_worker(); host=os.getenv("HOST","127.0.0.1"); port=int(os.getenv("PORT","8080"))
     server=ThreadingHTTPServer((host,port),Handler); server.daemon_threads=True
-    print(f"CodesbyFebin GitDrive Workspace Ultimate 6.0 listening on http://{host}:{port}",flush=True)
+    print(f"CodesbyFebin GitDrive Workspace Ultimate 7.0 listening on http://{host}:{port}",flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: server.server_close()

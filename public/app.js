@@ -145,6 +145,7 @@ async function exportZip(ids){
 function download(url){const a=document.createElement('a');a.href=url;document.body.append(a);a.click();a.remove();}
 async function verify(table,i){const r=await api('/'+table+'/'+i+'/verify');notify(r.verified?'SHA-256 verified · '+r.actual.slice(0,16):'INTEGRITY CHECK FAILED',!r.verified)}
 async function action(a,i){
+ if(a.startsWith('v7-'))return v7Action(a,i);
  if(a.startsWith('v6-'))return v6Action(a,i);
  if(a.startsWith('u-'))return ultimateAction(a,i);
  const f=file(i),b=build(i);

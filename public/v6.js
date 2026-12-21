@@ -19,6 +19,7 @@ const v6err=v=>v6Data[v]?.error?'<p class="error">'+esc(v6Data[v].error)+'</p>':
 const v6output=v=>Object.hasOwn(v6Data[v]||{},'result')?panel('Operation result',v6out(v6Data[v].result)+btn('Export result','v6-export',v)):'';
 function v6download(name,data){const a=document.createElement('a');const u=URL.createObjectURL(new Blob([typeof data==='string'?data:JSON.stringify(data,null,2)],{type:'application/octet-stream'}));a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 async function loadV6(v){
+ if(v==='ultimate-seven')return loadV7();
  const epoch=authEpoch;const urls={intake:['intakes','staging'],approvals:['approvals'],agents:['agents'],observability:['metrics'],'vault-tools':['storage']};
  if(!urls[v])return;try{const results=await Promise.all(urls[v].map(x=>api('/v6/'+x)));if(epoch!==authEpoch||!state)return;v6Data[v]={...(v6Data[v]||{}),...Object.assign({},...results),error:null,loaded:true};if(v==='observability')v6Data[v].metrics=results[0];if(v==='vault-tools')v6Data[v].storage=results[0]}catch(e){if(epoch!==authEpoch)return;v6Data[v]={error:e.message,loaded:true}}if(view===v&&state)render();
 }
@@ -88,4 +89,3 @@ document.addEventListener('submit',async e=>{
  if(epoch!==authEpoch||!state)return;v6Data[v]={...(v6Data[v]||{}),result};await loadV6(v);if(view===v)render();
  }catch(err){if(epoch===authEpoch){error.textContent=err.message;notify(err.message,true)}}finally{b.disabled=false;}
 });
-init();

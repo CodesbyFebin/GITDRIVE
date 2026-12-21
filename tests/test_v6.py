@@ -98,7 +98,7 @@ class Ultimate6(unittest.TestCase):
     def test_metrics_and_configuration_fail_closed(self):
         self.login();self.file('first.txt','same');self.file('second.txt','same')
         s=self.ok('GET','/api/v6/storage');self.assertEqual(s['deduplicated_file_bytes'],4)
-        m=self.ok('GET','/api/v6/metrics');self.assertEqual(m['database_schema'],6);self.assertEqual(m['database_quick_check'],'ok');self.assertTrue(m['audit']['verified']);self.assertGreater(m['requests'],0)
+        m=self.ok('GET','/api/v6/metrics');self.assertEqual(m['database_schema'],7);self.assertEqual(m['database_quick_check'],'ok');self.assertTrue(m['audit']['verified']);self.assertGreater(m['requests'],0)
         a=self.proposal('github_issue',{'repo':'CodesbyFebin/example','title':'Test issue'});self.review(a);r=self.execute(a);self.assertEqual(r['status'],'failed');self.assertIn('GITHUB_TOKEN',r['result']['error'])
         self.assertEqual(self.req('GET','/legacy/upload-4/ultimate.tsx')[0],404)
         self.assertEqual(self.req('POST','/api/v6/approvals',{'kind':'github_merge','payload':{'repo':'x/y','number':1,'head_sha':'abc'}})[0],400)
@@ -109,5 +109,5 @@ class Ultimate6(unittest.TestCase):
             c.execute("UPDATE approvals SET status='executing' WHERE id=?",(a['id'],));c.execute('PRAGMA user_version=5')
         self.start()
         self.assertEqual(self.ok('GET','/api/v6/approvals/'+a['id'])['status'],'uncertain')
-        self.assertEqual(self.ok('GET','/api/files/'+f['id']+'/download'),b'old');self.assertEqual(self.ok('GET','/api/v6/metrics')['database_schema'],6)
+        self.assertEqual(self.ok('GET','/api/files/'+f['id']+'/download'),b'old');self.assertEqual(self.ok('GET','/api/v6/metrics')['database_schema'],7)
 if __name__=='__main__':unittest.main()

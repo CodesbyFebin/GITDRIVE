@@ -43,7 +43,7 @@ def initialize(server,u,c):
  c.executescript(SCHEMA)
  c.execute("UPDATE approvals SET status='uncertain',result=?,finished=? WHERE status='executing'",(json.dumps({"error":"Service restarted during execution; reconcile external state before proposing again"}),S.now()))
  for i,label in STAGING.items():c.execute("INSERT OR IGNORE INTO staging_tasks VALUES(?,?,'todo','',?,?)",(i,label,S.now(),"system"))
- c.execute("PRAGMA user_version=6")
+ if c.execute("PRAGMA user_version").fetchone()[0]<6:c.execute("PRAGMA user_version=6")
 def metric(method,path,status,elapsed):
  # Aggregate route family only (never filenames, IDs, URLs, secrets or query text).
  p=urllib.parse.urlsplit(path).path

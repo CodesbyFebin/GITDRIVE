@@ -48,7 +48,7 @@ def initialize(server,c):
     global S,PRIVATE,PUBLIC
     S=server
     previous_version=c.execute("PRAGMA user_version").fetchone()[0]
-    if previous_version>6:raise RuntimeError("Database schema is newer than this application")
+    if previous_version>7:raise RuntimeError("Database schema is newer than this application")
     c.executescript(SCHEMA)
     if "username" not in cols(c,"sessions"):
         c.execute("ALTER TABLE sessions ADD COLUMN username TEXT NOT NULL DEFAULT 'admin'")
@@ -112,7 +112,7 @@ def authorize(handler,c,p,m):
     if p.startswith("/api/github/") or p.startswith("/api/v5/github/") or p.startswith("/api/v5/admin/") or p.startswith("/api/v5/ai") or p.startswith("/api/v5/shares") or p.startswith("/api/v5/jobs") or p.startswith("/api/v5/schedules") or p.startswith("/api/v5/backups") or p.startswith("/api/v5/webhooks"):require_admin()
     return s
 def capabilities():
-    return {"version":"6.0.0","brand":"CodesbyFebin","user":actor(),"role":role(),"github_configured":bool(S.TOKEN),"ai_configured":bool(os.getenv("AI_BASE_URL") and os.getenv("AI_MODEL")),"cloud_backup_configured":bool(os.getenv("S3_BUCKET")),"webhook_configured":bool(os.getenv("GITHUB_WEBHOOK_SECRET")),"signing_key_fingerprint":digest(PUBLIC.read_bytes()),"search":"SQLite FTS5 lexical","workspace":"shared, not multi-tenant"}
+    return {"version":"7.0.0","brand":"CodesbyFebin","user":actor(),"role":role(),"github_configured":bool(S.TOKEN),"ai_configured":bool(os.getenv("AI_BASE_URL") and os.getenv("AI_MODEL")),"cloud_backup_configured":bool(os.getenv("S3_BUCKET")),"webhook_configured":bool(os.getenv("GITHUB_WEBHOOK_SECRET")),"signing_key_fingerprint":digest(PUBLIC.read_bytes()),"search":"SQLite FTS5 lexical","workspace":"shared, not multi-tenant"}
 def save_version(c,file_id,old,new):
     if old and old!=new:
         c.execute("INSERT INTO versions VALUES(?,?,?,?,?)",(S.uid(),file_id,old,S.now(),actor()))
@@ -382,7 +382,7 @@ def backup_job(cloud=False):
                 t=pathlib.Path(t);db_path=t/"drive.sqlite3";target=sqlite3.connect(db_path)
                 try:
                     c.backup(target);target.execute("PRAGMA foreign_keys=ON")
-                    for table in ("sessions","api_tokens","shares","uploads","jobs","schedules","backups","webhooks","approvals"):target.execute("DELETE FROM "+table)
+                    for table in ("sessions","api_tokens","shares","uploads","jobs","schedules","backups","webhooks","approvals","v7_operations","oci_uploads"):target.execute("DELETE FROM "+table)
                     target.commit()
                     # Shares-only blobs remain intentionally in the snapshot and are reclaimed on restored startup.
                     target.execute("PRAGMA journal_mode=DELETE")
