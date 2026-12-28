@@ -57,6 +57,7 @@ Login accepts optional username; omit for admin compatibility. Session and state
 | GET/POST | /api/v5/admin/tokens | List/issue read-only access (label, days) |
 | DELETE | /api/v5/admin/tokens/:id | Revoke token |
 | GET | /api/v5/admin/audit/verify | Audit chain consistency verification |
+| GET | /api/v5/admin/audit/checkpoint | Signed Ed25519 checkpoint of the audit count and head hash; verify offline with proof.verify_checkpoint |
 | GET | /api/v5/public-key | Ed25519 public key and SHA-256 fingerprint |
 | GET | /api/v5/builds/:id/proof | Generate signed release proof after actual artifact hash checks |
 | GET | /api/v5/github/resources?repo=...&kind=...&page=N | Admin GitHub resource metadata (branches, commits, issues, pulls, releases, workflows, runs) |
@@ -78,7 +79,7 @@ Every release ZIP now contains proof.json in addition to original build.json and
 All /api/v6 routes require an authenticated cookie session (mutations use CSRF); read-token scope remains limited to existing CLI/MCP APIs and read-only DAV.
 | Method | Route | Real operation |
 |---|---|---|
-| GET | /api/v6/metrics | Process request metrics, SQLite quick check, audit chain |
+| GET | /api/v6/metrics | Process request metrics (time to final response headers, excludes response-body transfer), SQLite quick check, audit chain |
 | GET | /api/v6/storage | Logical/unique bytes, reserved quota, DAV metadata |
 | POST | /api/v6/editor/diff | file, expected_sha256, content; unified diff |
 | POST | /api/v6/code-audit | file; bounded heuristic findings |

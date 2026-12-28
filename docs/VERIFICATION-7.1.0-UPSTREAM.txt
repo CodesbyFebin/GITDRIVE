@@ -1,0 +1,40 @@
+GitDrive Ultimate 7.1.0 — verification (28 December 2026, local environment)
+Python 3.12.16 | Node v20.20.2 | OpenSSL 3.0.22
+Baseline: commit c350127 (7.0.1). No live provider credentials used.
+
+=== Compile and syntax ===
+python3 -m py_compile *.py tests/*.py deploy/*.py          PASS
+node --check public/*.js pages/*.js hostinger-launch.mjs    PASS
+
+=== Python integration suite (real subprocess HTTP, temp SQLite, real files) ===
+python3 -m unittest discover -s tests
+Ran 53 tests ... OK   (run twice: OK both times)
+  - 46 inherited tests (7.0.1) unchanged and passing
+  - 7 new tests in tests/test_v71.py:
+      test_version_is_7_1_0
+      test_security_headers
+      test_login_throttle_locks_and_resets
+      test_login_throttle_rejects_bad_username_shape
+      test_signed_audit_checkpoint
+      test_metrics_recorded_before_response
+      test_audit_checkpoint_requires_admin_and_healthy_chain
+  - test_hardening + test_v71 repeated 4 times: OK each time (metrics race no longer reproduces)
+
+=== Node crypto / WASM tests ===
+node --test tests/vault_crypto.test.cjs   tests 3, pass 3, fail 0
+
+=== Managed-host launcher smoke (real Node -> Python IPC) ===
+python3 tests/hostinger_smoke.py
+PASS: managed Node listener, real persistent Python IPC, health, login, binary upload, SHA-256 download, logout.
+
+=== Route probe (all route families, valid and malformed requests) ===
+No unhandled 500 responses. Only expected 4xx/5xx: 502 for GitHub calls without network, 401 for unauthenticated /dav/ and /v2/.
+
+=== Regenerated snapshots ===
+CI-Source-SHA256: 0779d5bf12fa8e759e9dd2959933dc5f8e456ec1c11dfc06f896f32c309edec4
+Pages snapshot SHA-256: c275ec4177f6e8fade23f3653158c2beffaba32741a60609628a15a194cfb0ac
+
+=== Not verified here ===
+- Chromium E2E (tests/browser_smoke.py, tests/pages_smoke.py) was not run: no browser automation installed in this environment. Browser-side change in 7.1.0 is the version label and the service-worker cache name.
+- External providers (Coolify, Dokploy, Hostinger SSH, cosign/Sigstore, Podman sandbox, OSV) require credentials/infrastructure and remain unverified, as in 7.0.1.
+- No independent penetration test, load test or recovery drill.

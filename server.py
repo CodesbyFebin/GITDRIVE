@@ -23,13 +23,30 @@ MAX_NODES = int(os.getenv("DRIVE_MAX_NODES", "10000"))
 MAX_DEPTH = int(os.getenv("DRIVE_MAX_DEPTH", "64"))
 MAX_EXPORT = int(os.getenv("DRIVE_MAX_EXPORT", str(min(QUOTA, 2*1024**3))))
 ALLOWED_HOSTS = {i.strip().lower() for i in os.getenv("DRIVE_ALLOWED_HOSTS","").split(",") if i.strip()}
-VERSION = "7.0.2"
+VERSION = "7.1.0"
 
 PASSWORD = os.getenv("DRIVE_PASSWORD", "")
 SECURE = os.getenv("DRIVE_SECURE_COOKIE", "0") == "1"
 TOKEN = os.getenv("GITHUB_TOKEN", "")
 LOCK = threading.RLock()
 LOGIN_TRIES = {}
+LOGIN_WINDOW = 300
+LOGIN_LIMIT = 8
+LOGIN_CAPACITY = 4096
+
+def login_buckets(ip, username, t):
+    # Caller holds LOCK. Expire individual attempts in a rolling window.
+    # Never evict a live bucket to make room; that could reopen a locked account.
+    for k, values in list(LOGIN_TRIES.items()):
+        recent = [v for v in values if t-v < LOGIN_WINDOW]
+        if recent: LOGIN_TRIES[k] = recent
+        else: LOGIN_TRIES.pop(k, None)
+    keys = ("ip:"+ip, "user:"+username)
+    if any(len(LOGIN_TRIES.get(k,[]))>=LOGIN_LIMIT for k in keys):
+        fail(429,"Too many attempts; retry in five minutes")
+    if len(LOGIN_TRIES)+sum(k not in LOGIN_TRIES for k in keys)>LOGIN_CAPACITY:
+        fail(429,"Login temporarily rate limited; retry in five minutes")
+    return keys
 LOG = logging.getLogger("gitdrive")
 ENVIRONMENTS = {"production", "staging", "development", "client-delivery", "backup"}
 SAFE_INLINE = {"image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "video/webm", "audio/mpeg", "audio/ogg", "audio/wav"}
@@ -289,8 +306,16 @@ class Handler(BaseHTTPRequestHandler):
         LOG.info("%s %s %s",getattr(self,"command","") if getattr(self,"command","") in ("GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS","PROPFIND") else "OTHER",family if family in ("api","v2","dav","share","hooks","health") else "public",getattr(self,"_metric_status",0))
     def send_response(self,code,message=None):
         self._metric_status=code
-        if code>=200:self._response_started=True
+        if code>=200:
+            self._response_started=True
+            # Final response status and time-to-response headers; do not count 1xx.
+            self.record_metric()
         super().send_response(code,message)
+    def record_metric(self):
+        if getattr(self,"_metric_recorded",False):return
+        self._metric_recorded=True
+        try: V.metric(getattr(self,"command",""),getattr(self,"path",""),getattr(self,"_metric_status",500),(time.monotonic()-getattr(self,"_metric_started",time.monotonic()))*1000)
+        except Exception: pass
     def headers_common(self):
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("X-Frame-Options","DENY")
@@ -298,6 +323,9 @@ class Handler(BaseHTTPRequestHandler):
         wasm_policy=" 'wasm-unsafe-eval'" if getattr(self,"path","").split("?",1)[0]=="/wasm-worker.js" else ""
         self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self'"+wasm_policy+"; worker-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         self.send_header("Permissions-Policy","camera=(), microphone=(), geolocation=()")
+        self.send_header("Cross-Origin-Opener-Policy","same-origin")
+        self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        self.send_header("X-Permitted-Cross-Domain-Policies","none")
         if SECURE: self.send_header("Strict-Transport-Security","max-age=31536000")
     def respond(self,status,data,extra=None,ctype="application/json; charset=utf-8"):
         b=json.dumps(data,ensure_ascii=False).encode() if ctype.startswith("application/json") else data
@@ -398,15 +426,14 @@ class Handler(BaseHTTPRequestHandler):
         if p=="/api/login" and method=="POST":
             d=self.js(); pw=d.get("password","")
             with LOCK,db() as c:
-                ip=self.client_address[0] if isinstance(self.client_address,tuple) else "local-proxy"; t=time.time()
-                for k,vals in list(LOGIN_TRIES.items()):
-                    if not vals or t-vals[-1]>300: LOGIN_TRIES.pop(k,None)
-                tries=LOGIN_TRIES.setdefault(ip,[])
-                if len(tries)>=8: fail(429,"Too many attempts; retry in five minutes")
+                ip=self.client_address[0] if isinstance(self.client_address,tuple) else "local-proxy"
+                t=time.monotonic(); keys=login_buckets(ip,U.member_name(d.get("username","admin")),t)
                 identity=U.authenticate(c,d)
                 if not identity:
-                    tries.append(t); fail(401,"Invalid password")
-                LOGIN_TRIES.pop(ip,None); tok=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
+                    for k in keys: LOGIN_TRIES.setdefault(k,[]).append(t)
+                    fail(401,"Invalid password")
+                for k in keys: LOGIN_TRIES.pop(k,None)
+                tok=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
                 c.execute("DELETE FROM sessions WHERE expires<?",(now(),))
                 c.execute("INSERT INTO sessions(hash,csrf,expires,username) VALUES(?,?,?,?)",(session_hash(tok),csrf,now()+12*3600000,identity[0]))
                 U.set_actor(identity[0]); audit(c,"session.login",identity[0])
@@ -661,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
                 audit(c,"build.updated",b["version"]+" "+st); return get(c,"builds",i)
         fail(404,"Unknown endpoint")
     def handle_request(self):
-        started=time.monotonic(); self._metric_status=500;self._response_started=False
+        self._metric_started=time.monotonic(); self._metric_recorded=False; self._metric_status=500;self._response_started=False
         try:
             U.ACTOR.username,U.ACTOR.role="anonymous","viewer"
             self.close_connection=True
@@ -680,8 +707,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not self._response_started:self.respond(500,{"error":"Internal server error"})
             except OSError: pass
         finally:
-            try: V.metric(self.command,self.path,self._metric_status,(time.monotonic()-started)*1000)
-            except Exception: pass
+            # No-op when send_response already recorded this request.
+            self.record_metric()
     do_GET=do_HEAD=do_POST=do_PATCH=do_PUT=do_DELETE=do_PROPFIND=do_OPTIONS=handle_request
 class BoundedHTTPServer(ThreadingHTTPServer):
     request_queue_size=64

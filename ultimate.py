@@ -2,7 +2,7 @@
 from hashutil import file_digest
 import os, re, time, json, hashlib, hmac, secrets, sqlite3, threading, zipfile, tempfile, shutil, pathlib, urllib.request, urllib.error, urllib.parse, base64, logging
 from contextlib import contextmanager
-from proof import canonical,digest,keypair,create_receipt
+from proof import canonical,digest,keypair,create_receipt,sign_payload
 S=None
 ACTOR=threading.local()
 PRIVATE=PUBLIC=None
@@ -81,6 +81,11 @@ def verify_audit(c):
         if r["prev_hash"]!=prev or audit_hash(r["time"],r["action"],r["detail"],r["actor"],prev)!=r["entry_hash"]:return {"verified":False,"count":count,"failed_id":r["id"]}
         prev=r["entry_hash"];count+=1
     return {"verified":True,"count":count,"head":prev}
+def audit_checkpoint(c):
+    """Sign the current audit head so the chain can be anchored outside this host."""
+    v=verify_audit(c)
+    if not v["verified"]:S.fail(409,"Audit chain does not verify; refusing to sign a checkpoint")
+    return sign_payload({"schema":"gitdrive-audit-checkpoint/v1","count":v["count"],"head":v["head"],"time":S.now()},PRIVATE,PUBLIC,S.DATA/"tmp")
 def authenticate(c,d):
     u=member_name(d.get("username","admin"));pw=d.get("password","")
     if not isinstance(pw,str) or len(pw)>512:return None
@@ -546,6 +551,7 @@ def dispatch(h,p,q,m):
         elif (a:=re.fullmatch(r"/api/v5/admin/tokens/([a-f0-9]{32})",p)) and m=="DELETE":
             S.get(c,"api_tokens",a[1]);c.execute("DELETE FROM api_tokens WHERE id=?",(a[1],));S.audit(c,"api_token.revoked",a[1]);out={"ok":True}
         elif p=="/api/v5/admin/audit/verify" and m=="GET":out=verify_audit(c)
+        elif p=="/api/v5/admin/audit/checkpoint" and m=="GET":out=audit_checkpoint(c)
         elif p=="/api/v5/jobs" and m=="POST":out=enqueue(c,d.get("kind"));code=202
         elif p=="/api/v5/jobs" and m=="GET":out={"jobs":S.rows(c.execute("SELECT id,kind,status,created,started,finished,actor FROM jobs ORDER BY created DESC LIMIT 100"))}
         elif (a:=re.fullmatch(r"/api/v5/jobs/([a-f0-9]{32})",p)) and m=="GET":

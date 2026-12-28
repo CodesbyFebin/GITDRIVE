@@ -1,6 +1,6 @@
-# GitDrive Workspace Ultimate 7.0.2 · CodesbyFebin
+# GitDrive Workspace Ultimate 7.1.0 · CodesbyFebin
 
-**Current maintenance release:** [7.0.2 recovery and OCI metadata hardening](docs/HARDENING-7.0.2.md) · [7.0.1 hardening notes](docs/HARDENING-7.0.1.md) · [7.0 integrations and deployment](docs/ULTIMATE-7.0.md). Current version and schema: 7.0.2 and 7. Earlier modules and API documentation are retained.
+**Current maintenance release:** [7.1.0 integrated audit and hardening](docs/AUDIT-7.1.0-MERGED.md) · [7.0.2 recovery and OCI metadata hardening](docs/HARDENING-7.0.2.md) · [7.0.1 hardening notes](docs/HARDENING-7.0.1.md) · [7.0 integrations and deployment](docs/ULTIMATE-7.0.md). Current version and schema: 7.1.0 and 7. Existing APIs and historical evidence are retained.
 
 **Proof over Promises.** A private developer file vault, release registry, and workspace control plane. This is an in-place upgrade of the exact verified 5.0 application (itself upgraded from 2.0), not a replacement demo. No example data, simulated providers, fabricated checksums or fake build results are seeded.
 
@@ -18,7 +18,7 @@ Open **http://localhost:8080**. Username `admin`, password supplied above. The r
 ### Upgrade an existing workspace (schema 2–7)
 1. Stop the previous version. Make a consistent offline copy of the complete existing data directory (SQLite and blobs/uploads).
 2. Set `DRIVE_DATA` to the copied directory. Use the same private root password or configure a new one.
-3. Start 7.0.2. The schema migrates to version 7 if needed, revokes existing 2.0 sessions, indexes eligible files, and generates an Ed25519 signing key if not already present. Legacy files, uploads, projects, builds and content hashes are retained. The old audit records are chained at migration, not retroactively authenticated.
+3. Start 7.1.0. The schema migrates to version 7 if needed, revokes existing 2.0 sessions, indexes eligible files, and generates an Ed25519 signing key if not already present. Legacy files, uploads, projects, builds and content hashes are retained. The old audit records are chained at migration, not retroactively authenticated.
 4. Verify files and builds, then perform a backup. Current backups omit approval and transient operation records, so restores do not resurrect pending external writes. Do not downgrade this migrated data directory; if necessary restore the pre-upgrade copy.
    
 ## Main workflows

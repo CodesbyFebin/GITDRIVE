@@ -34,29 +34,55 @@ def create_receipt(build,private,public,tmpdir):
     artifacts=sorted([{"name":a["name"],"size":a["size"],"sha256":a["sha256"]} for a in build["artifacts"]],key=lambda a:a["name"])
     payload={"schema":"gitdrive-release-proof/v1","build_id":build["id"],"project_id":build["project"],"project":build["project_name"],"version":build["version"],"environment":build["environment"],"branch":build["branch"],"commit_sha":build["commit_sha"],"created_at_ms":build["created"],"artifacts":artifacts,"merkle_root":merkle(artifacts),"build_manifest_sha256":digest(json.dumps({"schema":1,**build},indent=2).encode("utf-8"))}
     return sign_payload(payload,private,public,tmpdir)
-def verify_receipt(receipt, trusted_fingerprint):
+def verify_signed(receipt, trusted_fingerprint):
+    """Check the Ed25519 signature over a canonical payload against a trusted key fingerprint."""
     import base64
-    if not re.fullmatch(r"[a-f0-9]{64}",trusted_fingerprint):raise ValueError("Trusted SHA-256 public-key fingerprint required")
+    if not isinstance(receipt,dict):raise ValueError("Invalid signed statement")
+    if not isinstance(trusted_fingerprint,str) or not re.fullmatch(r"[a-f0-9]{64}",trusted_fingerprint):raise ValueError("Trusted SHA-256 public-key fingerprint required")
     if receipt.get("algorithm")!="Ed25519":raise ValueError("Unsupported signature")
-    pub=receipt["public_key"].encode()
+    if not isinstance(receipt.get("public_key"),str) or not isinstance(receipt.get("signature"),str) or "payload" not in receipt:raise ValueError("Invalid signed statement")
+    if len(receipt["public_key"])>4096 or len(receipt["signature"])>128 or not isinstance(receipt["payload"],dict):raise ValueError("Invalid signed statement")
+    try:
+        pub=receipt["public_key"].encode()
+        raw=canonical(receipt["payload"])
+        sig=base64.b64decode(receipt["signature"],validate=True)
+    except (TypeError, ValueError, UnicodeError, RecursionError):
+        raise ValueError("Invalid signed statement encoding") from None
+    if len(raw)>1024*1024:raise ValueError("Oversized signed statement")
     if digest(pub)!=trusted_fingerprint or receipt.get("key_fingerprint")!=trusted_fingerprint:raise ValueError("Untrusted public key")
-    payload=receipt["payload"];artifacts=payload["artifacts"]
-    if payload.get("schema")!="gitdrive-release-proof/v1" or not re.fullmatch(r"[a-f0-9]{64}",payload.get("build_manifest_sha256","")) or not isinstance(artifacts,list) or not 1<=len(artifacts)<=100:raise ValueError("Invalid receipt")
-    names=[]
-    for a in artifacts:
-        n=a["name"]
-        if not isinstance(n,str) or not n or n in (".","..") or "/" in n or "\\" in n or not re.fullmatch("[a-f0-9]{64}",a["sha256"]) or type(a["size"]) is not int or a["size"]<0:raise ValueError("Invalid artifact")
-        names.append(n)
-    if names!=sorted(names) or len(set(names))!=len(names) or payload["merkle_root"]!=merkle(artifacts):raise ValueError("Merkle root or artifact order mismatch")
-    sig=base64.b64decode(receipt["signature"],validate=True)
+    payload=receipt["payload"]
     if len(sig)!=64:raise ValueError("Invalid signature length")
     with tempfile.TemporaryDirectory() as t:
-        t=Path(t);(t/"pub").write_bytes(pub);(t/"payload").write_bytes(canonical(payload));(t/"sig").write_bytes(sig)
+        t=Path(t);(t/"pub").write_bytes(pub);(t/"payload").write_bytes(raw);(t/"sig").write_bytes(sig)
         try:
             der=openssl(["pkey","-pubin","-in",t/"pub","-outform","DER"])
             if len(der)!=44 or not der.startswith(bytes.fromhex("302a300506032b6570032100")):raise ValueError("Public key is not Ed25519")
             openssl(["pkeyutl","-verify","-rawin","-pubin","-inkey",t/"pub","-in",t/"payload","-sigfile",t/"sig"])
         except subprocess.CalledProcessError:raise ValueError("Signature verification failed") from None
+    return payload
+def hex_digest(value):
+    return isinstance(value,str) and re.fullmatch(r"[a-f0-9]{64}",value) is not None
+def verify_checkpoint(receipt, trusted_fingerprint):
+    """Verify the signed count/head and signer identity, not an external timestamp."""
+    payload=verify_signed(receipt,trusted_fingerprint)
+    count=payload.get("count");when=payload.get("time");head=payload.get("head")
+    if payload.get("schema")!="gitdrive-audit-checkpoint/v1" or type(count) is not int or count<0 or type(when) is not int or when<0 or not (head=="" if count==0 else hex_digest(head)):
+        raise ValueError("Invalid audit checkpoint")
+    return payload
+def verify_receipt(receipt, trusted_fingerprint):
+    payload=verify_signed(receipt,trusted_fingerprint);artifacts=payload.get("artifacts")
+    if payload.get("schema")!="gitdrive-release-proof/v1" or not hex_digest(payload.get("build_manifest_sha256")) or not isinstance(artifacts,list) or not 1<=len(artifacts)<=100 or not hex_digest(payload.get("merkle_root")):
+        raise ValueError("Invalid receipt")
+    for name in ("build_id","project_id","project","version","environment","branch","commit_sha"):
+        if not isinstance(payload.get(name),str):raise ValueError("Invalid receipt field: "+name)
+    if type(payload.get("created_at_ms")) is not int or payload["created_at_ms"]<0:raise ValueError("Invalid receipt timestamp")
+    names=[]
+    for a in artifacts:
+        if not isinstance(a,dict):raise ValueError("Invalid artifact")
+        n=a.get("name")
+        if not isinstance(n,str) or not n or n in (".","..") or "/" in n or "\\" in n or not hex_digest(a.get("sha256")) or type(a.get("size")) is not int or a["size"]<0:raise ValueError("Invalid artifact")
+        names.append(n)
+    if names!=sorted(names) or len(set(names))!=len(names) or payload["merkle_root"]!=merkle(artifacts):raise ValueError("Merkle root or artifact order mismatch")
     return payload
 def verify_zip(path, trusted_fingerprint):
     with zipfile.ZipFile(path) as z:

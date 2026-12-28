@@ -19,7 +19,7 @@ def rpc(req,client=None):
     if m=="initialize":
         supported={"2024-11-05","2025-03-26"}
         requested=p.get("protocolVersion")
-        return res({"protocolVersion":requested if isinstance(requested,str) and requested in supported else "2025-03-26","capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"CodesbyFebin-GitDrive","version":"7.0.2"}})
+        return res({"protocolVersion":requested if isinstance(requested,str) and requested in supported else "2025-03-26","capabilities":{"tools":{"listChanged":False}},"serverInfo":{"name":"CodesbyFebin-GitDrive","version":"7.1.0"}})
     if m=="ping":return res({})
     if m=="tools/list":return res({"tools":TOOLS})
     if m=="tools/call":
