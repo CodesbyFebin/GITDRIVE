@@ -251,7 +251,7 @@ def github_request(path,method="GET",data=None):
     allowed={x.strip().lower() for x in os.getenv("GITHUB_ALLOWED_REPOS","").split(",") if x.strip()}
     if path!="/rate_limit" and allowed and repo_name.lower() not in allowed:S.fail(403,"Repository is not on server allowlist")
     if method!="GET" and not S.TOKEN:S.fail(503,"Configure GITHUB_TOKEN for GitHub writes")
-    headers={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"CodesbyFebin-GitDrive/7.1.1"}
+    headers={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"CodesbyFebin-GitDrive/7.1.2"}
     if S.TOKEN:headers["Authorization"]="Bearer "+S.TOKEN
     if data is not None:headers["Content-Type"]="application/json"
     try:

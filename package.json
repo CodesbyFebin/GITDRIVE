@@ -1,6 +1,6 @@
 {
   "name": "gitdrive-workspace-ultimate",
-  "version": "7.1.1",
+  "version": "7.1.2",
   "private": true,
   "scripts": {
     "start": "node hostinger-launch.mjs",

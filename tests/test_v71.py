@@ -1,4 +1,4 @@
-"""Real HTTP and signature tests for the 7.1.1 audit review changes."""
+"""Real HTTP and signature tests for the 7.1.2 audit review changes."""
 import json, os, pathlib, sqlite3, subprocess, sys, time, unittest
 import test_api as base
 import test_ultimate as prev
@@ -22,9 +22,9 @@ class Ultimate71(unittest.TestCase):
             except OSError:time.sleep(.05)
         self.fail("server unavailable")
     def test_version_is_current(self):
-        self.assertEqual(self.ok("GET","/health")["version"],"7.1.1")
+        self.assertEqual(self.ok("GET","/health")["version"],"7.1.2")
         self.login()
-        self.assertEqual(self.ok("GET","/api/v5/capabilities")["version"],"7.1.1")
+        self.assertEqual(self.ok("GET","/api/v5/capabilities")["version"],"7.1.2")
     def test_security_headers(self):
         st,_,h=self.req("GET","/")
         self.assertEqual(st,200)

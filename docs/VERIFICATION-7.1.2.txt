@@ -1,0 +1,14 @@
+GitDrive Ultimate 7.1.2 · local verification (28 December 2026 IST)
+Base: 23647ade7863e8e365d8e4d1f1383e2469aa7a26b75b0d65f3f707c2f36a5276
+Archive pin 482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad
+Executable bytes 21233368, SHA256 9a073c8d6862d78257f05069dbc1b426903e394403c0666d28a8ed2a33839976
+Independent extraction directly from archive (tar -xOzf) matched this digest.
+All 71 Python regression tests PASS, 27.842 seconds (Python 3.12.16).
+All 3 Node vault/WASM regressions PASS (Node 24.24.0).
+New real-file Node runtime permissions tests: 4/4 PASS.
+Managed Python IPC smoke with actual bundled binary chmod 0644: PASS.
+Verified 0744 after repair and actual Python 3.12.16 readiness string.
+Health, login, binary upload/download and integrity, logout and spoof-protection PASS.
+Compile and syntax checks PASS.
+Exact-head hosted CI and live Hostinger qualification must be recorded separately.
+No production readiness claim based solely on local evidence.

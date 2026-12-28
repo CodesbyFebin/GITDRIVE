@@ -2,15 +2,16 @@
 The fallback is only used for a push with an explicit matching source digest.
 Normal Git checkouts run the checked-out source.
 """
-import pathlib, zipfile, io, hashlib, base64
+import pathlib, tarfile, gzip, io, hashlib, base64
 root=pathlib.Path(__file__).resolve().parents[1]
 paths=[p for p in root.glob('*.py')]+[root/'package.json']+list(root.glob('*.mjs'))
 for d in ('public','pages','tests','deploy'):
  paths.extend(p for p in (root/d).rglob('*') if p.is_file() and '__pycache__' not in p.parts and not p.name.endswith('.pyc'))
 buf=io.BytesIO()
-with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
- for p in sorted(paths):
-  info=zipfile.ZipInfo(p.relative_to(root).as_posix(),date_time=(2026,1,1,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED;z.writestr(info,p.read_bytes(),compresslevel=9)
+with gzip.GzipFile(fileobj=buf,mode='wb',mtime=0,compresslevel=9) as compressed:
+ with tarfile.open(fileobj=compressed,mode='w') as tar:
+  for p in sorted(paths):
+   data=p.read_bytes();info=tarfile.TarInfo(p.relative_to(root).as_posix());info.size=len(data);info.mode=0o644;info.mtime=0;tar.addfile(info,io.BytesIO(data))
 raw=buf.getvalue();digest=hashlib.sha256(raw).hexdigest();payload=base64.b64encode(raw).decode()
 # Multiple source chunks avoid shell argument limits; Python reads stdin from a here-doc in generated YAML.
 wrapped='\n'.join('          '+payload[i:i+100] for i in range(0,len(payload),100))
@@ -45,7 +46,7 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PYTHON'
-          import os, io, zipfile, base64, hashlib
+          import os, io, tarfile, base64, hashlib
           expected = 'DIGEST'
           if os.environ['EVENT_TYPE'] != 'push' or ('CI-Source-SHA256: '+expected) not in os.environ['HEAD_MESSAGE']:
               raise SystemExit('Checkout failed and this push does not authorize the exact CI snapshot; regenerate before retrying.')
@@ -54,7 +55,7 @@ PAYLOAD
           '''
           raw=base64.b64decode(encoded)
           if hashlib.sha256(raw).hexdigest()!=expected:raise SystemExit('Snapshot digest mismatch')
-          with zipfile.ZipFile(io.BytesIO(raw)) as z:z.extractall('.')
+          with tarfile.open(fileobj=io.BytesIO(raw),mode='r:gz') as z:z.extractall('.',filter='data')
           print('Verified exact release source SHA-256:',expected)
           PYTHON
       - uses: actions/setup-python@v5
@@ -76,7 +77,8 @@ PAYLOAD
         if: matrix.python-version == '3.12'
         run: |
           npm run hostinger:build
-          python tests/hostinger_smoke.py
+          node --test tests/runtime_permissions.test.mjs
+          python tests/hostinger_smoke.py --stripped-runtime
       - name: Real Chromium end-to-end
         if: matrix.python-version == '3.12'
         run: |
@@ -89,4 +91,4 @@ out=template.replace('DIGEST',digest).replace('PAYLOAD',wrapped)
 if len(out.encode())>250000:raise SystemExit('Workflow snapshot exceeds size budget')
 (root/'.github/workflows/ci.yml').write_text(out)
 print('CI-Source-SHA256: '+digest)
-print('Source ZIP bytes:',len(raw),'workflow bytes:',len(out.encode()))
+print('Source tar.gz bytes:',len(raw),'workflow bytes:',len(out.encode()))

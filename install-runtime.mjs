@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {createReadStream,existsSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {preparePinnedPython} from './runtime-integrity.mjs';
 const root=dirname(fileURLToPath(import.meta.url));
 const version='3.12.16',release='20261215';
 const sha='482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad';
@@ -16,7 +17,7 @@ if(auto&&(process.env.GITDRIVE_SKIP_PORTABLE_PYTHON==='1'||process.env.PYTHON_BI
 if(process.platform!=='linux'||process.arch!=='x64')throw Error('Pinned runtime targets Linux x86-64 glibc only');
 if(!auto&&args.length&&!(args.length===2&&args[0]==='--archive'))throw Error('Usage: node install-runtime.mjs [--archive /path/to/pinned.tar.gz]');
 function run(binary,argv,options={}){const p=spawnSync(binary,argv,{stdio:'inherit',timeout:180000,...options});if(p.error||p.status!==0)throw Error(binary+' failed: '+(p.error?.message||p.status));return p}
-function check(tree){run(join(tree,'python','bin','python3.12'),['-I','-c','import sys,ssl,sqlite3; assert sys.version_info[:3]==(3,12,16); c=sqlite3.connect(":memory:"); c.execute("CREATE VIRTUAL TABLE f USING fts5(text)"); print("Verified portable",sys.version.split()[0],ssl.OPENSSL_VERSION,"SQLite",sqlite3.sqlite_version)'])}
+function check(tree){run(preparePinnedPython(tree),['-I','-c','import sys,ssl,sqlite3; assert sys.version_info[:3]==(3,12,16); c=sqlite3.connect(":memory:"); c.execute("CREATE VIRTUAL TABLE f USING fts5(text)"); print("Verified portable",sys.version.split()[0],ssl.OPENSSL_VERSION,"SQLite",sqlite3.sqlite_version)'])}
 const marker=JSON.stringify({version,release,sha});
 if(existsSync(dest)){
  if(readFileSync(join(dest,'runtime-pin.json'),'utf8')!==marker)throw Error('Existing vendor-python has a different pin; remove only the generated runtime then retry');

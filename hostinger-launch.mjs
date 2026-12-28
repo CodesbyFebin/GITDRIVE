@@ -2,10 +2,11 @@
 // Requests and responses use the same Python HTTP handler as standalone mode.
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
-import {createReadStream, createWriteStream, mkdtempSync, rmSync, existsSync, promises as fs} from 'node:fs';
+import {createReadStream, createWriteStream, mkdtempSync, rmSync, lstatSync, promises as fs} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve, dirname, isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {preparePinnedPython} from './runtime-integrity.mjs';
 import {randomBytes} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {Transform} from 'node:stream';
@@ -17,6 +18,13 @@ const data=resolve(process.env.DRIVE_DATA);
 if(data===root||data.startsWith(root+'/')){console.error('DRIVE_DATA must survive redeploy outside source directory.');process.exit(1)}
 const port=Number(process.env.PORT||8080);
 if(!Number.isInteger(port)||port<1||port>65535){console.error('Invalid allocated PORT');process.exit(1)}
+let python=process.env.PYTHON_BIN;
+if(!python){
+ const tree=resolve(root,'vendor-python');
+ let present=false;
+ try{lstatSync(tree);present=true}catch(e){if(e.code!=='ENOENT'){console.error('Portable runtime lookup failed:',e.code||e.message);process.exit(1)}}
+ try{python=present?preparePinnedPython(tree):'python3'}catch(e){console.error('Pinned CPython runtime integrity or permissions failed:',e.code||e.message);process.exit(1)}
+}
 const spool=mkdtempSync(join(tmpdir(),'gitdrive-')),MAX=64*1024*1024,MAX_PENDING=128*1024*1024,waiting=new Map();
 let pendingBytes=0;
 let child,ready=false,closing=false;
@@ -76,8 +84,6 @@ proxy.on('checkContinue',(req,res)=>void handle(req,res,true));
 proxy.on('checkExpectation',(req,res)=>{req.resume();fail(res,417,'Expectation not supported')});
 proxy.on('error',e=>{console.error('Node listener failed:',e.code||e.message);if(child)child.kill();process.exit(1)});
 proxy.listen(port,'0.0.0.0',()=>console.log('GitDrive Node listener active; starting real Python IPC backend'));
-const bundled=resolve(root,'vendor-python','python','bin','python3.12');
-const python=process.env.PYTHON_BIN||(existsSync(bundled)?bundled:'python3');
 child=spawn(python,['-u',resolve(root,'server.py')],{cwd:root,env:{...process.env,HOST:'127.0.0.1',PORT:'8080',DRIVE_IPC_DIR:spool,DRIVE_DATA:data,DRIVE_SECURE_COOKIE:process.env.DRIVE_SECURE_COOKIE??'1'},stdio:['pipe','pipe','inherit']});
 createInterface({input:child.stdout}).on('line',line=>{if(/^READY [0-9]+\.[0-9]+\.[0-9]+$/.test(line)){ready=true;console.log('Real Python IPC backend is ready (Python '+line.slice(6)+')')}else{const m=/^(OK|ERR) ([a-f0-9]{32})$/.exec(line);if(m)void deliver(m[2],m[1]==='OK');else console.error('Unexpected Python IPC frame')}});
 child.stdin.on('error',()=>{ready=false});
