@@ -1,8 +1,7 @@
-# GitDrive Workspace Ultimate 7.0.1 · CodesbyFebin
+# GitDrive Workspace Ultimate 7.0.2 · CodesbyFebin
 
-**7.0 upgrade:** [setup, six integrations, Hostinger deployment and limitations](docs/ULTIMATE-7.0.md). Existing 6.0 documentation below is retained for API compatibility and historical context. Current version and schema are 7.0.1 and 7. See [hardening release notes](docs/HARDENING-7.0.1.md).
+**Current maintenance release:** [7.0.2 recovery and OCI metadata hardening](docs/HARDENING-7.0.2.md) · [7.0.1 hardening notes](docs/HARDENING-7.0.1.md) · [7.0 integrations and deployment](docs/ULTIMATE-7.0.md). Current version and schema: 7.0.2 and 7. Earlier modules and API documentation are retained.
 
-# GitDrive Workspace Ultimate 6.0 — CodesbyFebin
 **Proof over Promises.** A private developer file vault, release registry, and workspace control plane. This is an in-place upgrade of the exact verified 5.0 application (itself upgraded from 2.0), not a replacement demo. No example data, simulated providers, fabricated checksums or fake build results are seeded.
 
 ## Start
@@ -16,11 +15,11 @@ python3 server.py
 
 Open **http://localhost:8080**. Username `admin`, password supplied above. The root account is environment-managed. Named members have PBKDF2-HMAC-SHA256 password hashes and admin/editor/viewer roles. This is a shared workspace, not isolated multi-tenant storage.
 
-### Start with existing 5.0 or 2.0 data
+### Upgrade an existing workspace (schema 2–7)
 1. Stop the previous version. Make a consistent offline copy of the complete existing data directory (SQLite and blobs/uploads).
 2. Set `DRIVE_DATA` to the copied directory. Use the same private root password or configure a new one.
-3. Start 6.0. The schema migrates to version 6, revokes existing 2.0 sessions, indexes eligible files, and generates an Ed25519 signing key if not already present. Legacy files, uploads, projects, builds and content hashes are retained. The old audit records are chained at migration, not retroactively authenticated.
-4. Verify files and builds, then perform a backup. 6.0 backups omit approval records, including pending/executing external tasks, so restores do not resurrect writes. Do not downgrade this migrated data directory; if necessary restore the pre-upgrade copy.
+3. Start 7.0.2. The schema migrates to version 7 if needed, revokes existing 2.0 sessions, indexes eligible files, and generates an Ed25519 signing key if not already present. Legacy files, uploads, projects, builds and content hashes are retained. The old audit records are chained at migration, not retroactively authenticated.
+4. Verify files and builds, then perform a backup. Current backups omit approval and transient operation records, so restores do not resurrect pending external writes. Do not downgrade this migrated data directory; if necessary restore the pre-upgrade copy.
    
 ## Main workflows
 - **Overview / files / transfers:** inherited folders, text editing, star/recent, rename/move, atomic bulk actions, binary playback, ZIP inspection/export, verified upload/resume. New browser upload implementation attempts up to three chunks concurrently and retries transient failures. Pause and reselect the original file to resume. All final hashes are computed by the server.
@@ -31,7 +30,7 @@ Open **http://localhost:8080**. Username `admin`, password supplied above. The r
 - **AI assistant:** configured OpenAI-compatible provider receives a question and explicitly selected UTF-8 excerpts only after confirmation. Server returns actual provider text; no autonomous tool execution, model training or fake response. The default is unconfigured.
 - **Jobs & backups:** persistent queue and schedules for integrity, heuristic secret indicators, declared/locked dependency inventory, verified local backups, optional S3 backup. The worker runs real deterministic functions and records status/results. No arbitrary shell execution. Download backup with its SHA-256; keep separately trusted checksum and securely protect data/signing key.
 - **SDK surface:** read-only REST bearer tokens, Python CLI and minimal MCP stdio tools (list files, text search, verify, release proof). No write-capable token or external agent is implicitly authorized.
-- **PWA:** manifest and local static-shell service worker. Private files, API responses, shares and tokens are never cached by the service worker. Private offline editing/sync is not implemented. Browser shell is installable on HTTPS/localhost; private offline data access is not included.
+- **PWA:** manifest and local static-shell service worker. Private files, API responses, shares and tokens are never cached by the service worker. The explicitly exported encrypted offline snapshot in 7.0 supports local access from the offline library; automatic private caching and offline editing are not implemented. The browser shell is installable on HTTPS/localhost.
 
 ## New Ultimate 6.0 modules
 The new archives (3) and (4) were merged at workflow level into the existing Python/SQLite/HTML stack. Their React fragments and demonstration fixtures are preserved for reference only in the downloadable source ZIP, under `legacy/upload-3` and `legacy/upload-4`; nothing in those directories is served.
@@ -64,7 +63,7 @@ export DRIVE_DATA="$PWD/restored-data"
 python3 server.py
 ```
 
-Restore refuses overwrite, validates paths, complete hashes and sizes, SQLite integrity and foreign keys, and blob inventory. The trusted archive SHA-256 protects against an altered backup; without it, the manifest checks only internal consistency. The restored service starts with a new signing identity unless the original private key is securely installed before startup.
+Restore stages a private copy of the exact checksum-verified archive, bounds ZIP/ZIP64 directory metadata, validates complete hashes and sizes, checks SQLite integrity and foreign keys in read-only mode, and atomically publishes to a nonexistent destination. The trusted archive SHA-256 protects against an altered backup; without it, the manifest checks only internal consistency. The restored service starts with a new signing identity unless the original private key is securely installed before startup.
 
 ## Configuration
 | Setting | Purpose/default |
@@ -105,7 +104,7 @@ node --check public/app.js
 node --check public/ultimate.js
 node --check public/sw.js
 ```
-26 actual HTTP and storage integration scenarios (7 baseline, 10 Ultimate 5.0, 9 new Ultimate 6.0) cover real bytes, role denial and revocation, real CLI/MCP subprocess, migration, recovery, proof tamper failures, parallel/resumed uploads, signed webhook validation, persistent scheduling, integrity jobs, real backup restore into new running server, and static PWA assets. Run optional full Chromium E2E:
+The current suite includes 53 Python test methods (including 7 new recovery/OCI regression methods), plus 3 Node crypto tests. The earlier 26 HTTP and storage integration scenarios cover real bytes, role denial and revocation, real CLI/MCP subprocess, migration, recovery, proof tamper failures, parallel/resumed uploads, signed webhook validation, persistent scheduling, integrity jobs, real backup restore into new running server, and static PWA assets. Run optional full Chromium E2E:
 ```bash
 python3 -m pip install playwright
 python3 -m playwright install chromium

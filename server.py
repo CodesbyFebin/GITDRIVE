@@ -23,7 +23,7 @@ MAX_NODES = int(os.getenv("DRIVE_MAX_NODES", "10000"))
 MAX_DEPTH = int(os.getenv("DRIVE_MAX_DEPTH", "64"))
 MAX_EXPORT = int(os.getenv("DRIVE_MAX_EXPORT", str(min(QUOTA, 2*1024**3))))
 ALLOWED_HOSTS = {i.strip().lower() for i in os.getenv("DRIVE_ALLOWED_HOSTS","").split(",") if i.strip()}
-VERSION = "7.0.1"
+VERSION = "7.0.2"
 
 PASSWORD = os.getenv("DRIVE_PASSWORD", "")
 SECURE = os.getenv("DRIVE_SECURE_COOKIE", "0") == "1"

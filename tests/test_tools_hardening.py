@@ -7,7 +7,7 @@ class ToolHardening(unittest.TestCase):
         out=subprocess.run([sys.executable,str(ROOT/"mcp_stdio.py")],input=b"\n".join(requests)+b"\n",capture_output=True,check=True,timeout=10)
         rows=[json.loads(x) for x in out.stdout.splitlines()]
         self.assertEqual(len(rows),6)
-        self.assertEqual(rows[0]["result"]["serverInfo"]["version"],"7.0.1")
+        self.assertEqual(rows[0]["result"]["serverInfo"]["version"],"7.0.2")
         self.assertEqual([r["error"]["code"] for r in rows[1:5]],[-32602,-32602,-32700,-32700])
         self.assertEqual(rows[-1]["result"],{})
     def test_receiver_rejects_unsafe_archive(self):

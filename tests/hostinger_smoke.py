@@ -16,7 +16,7 @@ def main():
      except OSError:pass
      time.sleep(.05)
     else:raise AssertionError("Real Python launcher failed to become ready")
-    assert json.loads(req("GET","/health")[1])["version"]=="7.0.1"
+    assert json.loads(req("GET","/health")[1])["version"]=="7.0.2"
     status,b,h=req("POST","/api/login",json.dumps({"password":env["DRIVE_PASSWORD"]}),{"Content-Type":"application/json"});assert status==200
     auth={"Cookie":h.get("set-cookie",h.get("Set-Cookie","")).split(";")[0],"X-CSRF-Token":json.loads(b)["csrf"],"Content-Type":"application/json"}
     st,b,_=req("POST","/api/files",json.dumps({"name":"expect.txt","kind":"file","content":"continue verified"}),{**auth,"Expect":"100-continue"});assert st==201

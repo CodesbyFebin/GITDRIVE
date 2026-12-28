@@ -6,6 +6,7 @@ REPO=r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*"
 DIG=r"sha256:[a-f0-9]{64}"
 TAG=r"[\w][\w.-]{0,127}"
 LIMIT=64*1024**2
+MAX_METADATA=25000
 MANIFEST_TYPES={"application/vnd.oci.image.manifest.v1+json","application/vnd.docker.distribution.manifest.v2+json","application/vnd.oci.image.index.v1+json","application/vnd.docker.distribution.manifest.list.v2+json"}
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS oci_blobs(repo TEXT NOT NULL,blob TEXT NOT NULL REFERENCES blobs(id),PRIMARY KEY(repo,blob));
@@ -14,7 +15,9 @@ CREATE TABLE IF NOT EXISTS oci_tags(repo TEXT NOT NULL,tag TEXT NOT NULL,blob TE
 CREATE TABLE IF NOT EXISTS oci_uploads(id TEXT PRIMARY KEY,repo TEXT NOT NULL,size INTEGER NOT NULL,updated INTEGER NOT NULL);
 """
 def init(server,c):
- global S
+ global S,MAX_METADATA
+ MAX_METADATA=int(os.getenv("OCI_MAX_METADATA","25000"))
+ if not 1<=MAX_METADATA<=250000:raise ValueError("OCI_MAX_METADATA must be 1..250000")
  S=server;c.executescript(SCHEMA)
  # Incomplete registry uploads are intentionally aborted across restarts.
  c.execute("DELETE FROM oci_uploads")
@@ -23,7 +26,7 @@ def init(server,c):
   if f.is_file():f.unlink()
 def config():
  a,b=os.getenv("OCI_PULL_TOKEN",""),os.getenv("OCI_PUSH_TOKEN","")
- return {"pull":len(a)>=24 or len(b)>=24,"push":len(b)>=24,"max_blob_bytes":LIMIT}
+ return {"pull":len(a)>=24 or len(b)>=24,"push":len(b)>=24,"max_blob_bytes":LIMIT,"max_metadata_rows":MAX_METADATA}
 def auth(h,write):
  a,b=os.getenv("OCI_PULL_TOKEN",""),os.getenv("OCI_PUSH_TOKEN","")
  raw=h.headers.get("Authorization","");token=""
@@ -52,6 +55,13 @@ def send_blob(h,path,sha,media):
  h.send_response(200);h.headers_common();h.send_header("Docker-Distribution-Api-Version","registry/2.0");h.send_header("Docker-Content-Digest","sha256:"+sha);h.send_header("Content-Type",media);h.send_header("Content-Length",str(path.stat().st_size));h.send_header("Cache-Control","no-store");h.send_header("Connection","close");h.end_headers()
  if h.command!="HEAD":
   with path.open("rb") as f:shutil.copyfileobj(f,h.wfile,1024*1024)
+def metadata_capacity(c,needed):
+ # Deduplicated content still consumes repository, manifest and tag metadata.
+ # Only net new rows consume capacity; idempotent repeats remain available.
+ if needed and sum(c.execute("SELECT COUNT(*) FROM "+table).fetchone()[0] for table in ("oci_blobs","oci_manifests","oci_tags"))+needed>MAX_METADATA:
+  S.fail(429,"OCI metadata capacity exceeded")
+def blob_link_capacity(c,repo,sha):
+ metadata_capacity(c,int(not c.execute("SELECT 1 FROM oci_blobs WHERE repo=? AND blob=?",(repo,sha)).fetchone()))
 def put_bytes(c,b,sha):
  S.free_space(len(b))
  if not c.execute("SELECT 1 FROM blobs WHERE id=?",(sha,)).fetchone():S.space(c,len(b))
@@ -86,7 +96,7 @@ def registry(h,p,q,m):
       if len(q["digest"])!=1:return error(h,400,"DIGEST_INVALID","Exactly one digest is required")
       d=digest(q["digest"][0])
       if hashlib.sha256(b).hexdigest()!=d:return error(h,400,"DIGEST_INVALID","Digest does not match uploaded bytes")
-      put_bytes(c,b,d);c.execute("INSERT OR IGNORE INTO oci_blobs VALUES(?,?)",(repo,d));S.audit(c,"oci.blob",repo+" sha256:"+d);c.commit()
+      blob_link_capacity(c,repo,d);put_bytes(c,b,d);c.execute("INSERT OR IGNORE INTO oci_blobs VALUES(?,?)",(repo,d));S.audit(c,"oci.blob",repo+" sha256:"+d);c.commit()
       return response(h,201,headers={"Location":"/v2/"+repo+"/blobs/sha256:"+d,"Docker-Content-Digest":"sha256:"+d})
      if b:return error(h,400,"BLOB_UPLOAD_INVALID","Resumable POST must have an empty body; use monolithic digest or PATCH")
      if c.execute("SELECT COUNT(*) FROM oci_uploads").fetchone()[0]>=64:S.fail(429,"Too many pending uploads")
@@ -106,7 +116,7 @@ def registry(h,p,q,m):
     if cr and cr!=f"{n}-{n+len(b)-1}":return error(h,416,"RANGE_INVALID","Unexpected upload offset",upload_headers(repo,upload,n))
     if m=="PUT":
      if len(q.get("digest",[]))!=1:return error(h,400,"DIGEST_INVALID","Exactly one digest is required")
-     sha=digest(q["digest"][0])
+     sha=digest(q["digest"][0]);blob_link_capacity(c,repo,sha)
      with f.open("rb") as stream:
       hasher=hashlib.sha256()
       left=n
@@ -152,6 +162,8 @@ def registry(h,p,q,m):
      except (ValueError,KeyError,AttributeError,TypeError,UnicodeError,RecursionError):return error(h,400,"MANIFEST_INVALID","Invalid manifest or descriptor")
      prior=c.execute("SELECT media FROM oci_manifests WHERE repo=? AND blob=?",(repo,sha)).fetchone()
      if prior and prior[0]!=media:return error(h,409,"MANIFEST_INVALID","Digest is already registered with a different media type")
+     new_tag=not manifest.startswith("sha256:") and not c.execute("SELECT 1 FROM oci_tags WHERE repo=? AND tag=?",(repo,manifest)).fetchone()
+     metadata_capacity(c,int(not prior)+int(new_tag))
      put_bytes(c,b,sha);c.execute("INSERT OR IGNORE INTO oci_manifests VALUES(?,?,?)",(repo,sha,media))
      if not manifest.startswith("sha256:"):c.execute("INSERT INTO oci_tags VALUES(?,?,?) ON CONFLICT(repo,tag) DO UPDATE SET blob=excluded.blob",(repo,manifest,sha))
      S.audit(c,"oci.manifest",repo+" sha256:"+sha);c.commit()
