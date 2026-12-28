@@ -1,6 +1,6 @@
-# GitDrive Workspace Ultimate 7.1.0 · CodesbyFebin
+# GitDrive Workspace Ultimate 7.1.1 · CodesbyFebin
 
-**Current maintenance release:** [7.1.0 integrated audit and hardening](docs/AUDIT-7.1.0-MERGED.md) · [7.0.2 recovery and OCI metadata hardening](docs/HARDENING-7.0.2.md) · [7.0.1 hardening notes](docs/HARDENING-7.0.1.md) · [7.0 integrations and deployment](docs/ULTIMATE-7.0.md). Current version and schema: 7.1.0 and 7. Existing APIs and historical evidence are retained.
+**Current maintenance release:** [7.1.1 runtime and operational hardening](docs/AUDIT-7.1.1.md) · [7.1.0 integrated audit and hardening](docs/AUDIT-7.1.0-MERGED.md) · [7.0.2 recovery and OCI metadata hardening](docs/HARDENING-7.0.2.md) · [7.0.1 hardening notes](docs/HARDENING-7.0.1.md) · [7.0 integrations and deployment](docs/ULTIMATE-7.0.md). Current version and schema: 7.1.1 and 7. Existing APIs and historical evidence are retained.
 
 **Proof over Promises.** A private developer file vault, release registry, and workspace control plane. This is an in-place upgrade of the exact verified 5.0 application (itself upgraded from 2.0), not a replacement demo. No example data, simulated providers, fabricated checksums or fake build results are seeded.
 
@@ -18,7 +18,7 @@ Open **http://localhost:8080**. Username `admin`, password supplied above. The r
 ### Upgrade an existing workspace (schema 2–7)
 1. Stop the previous version. Make a consistent offline copy of the complete existing data directory (SQLite and blobs/uploads).
 2. Set `DRIVE_DATA` to the copied directory. Use the same private root password or configure a new one.
-3. Start 7.1.0. The schema migrates to version 7 if needed, revokes existing 2.0 sessions, indexes eligible files, and generates an Ed25519 signing key if not already present. Legacy files, uploads, projects, builds and content hashes are retained. The old audit records are chained at migration, not retroactively authenticated.
+3. Start 7.1.1. The schema migrates to version 7 if needed, revokes existing 2.0 sessions, indexes eligible files, and generates an Ed25519 signing key if not already present. Legacy files, uploads, projects, builds and content hashes are retained. The old audit records are chained at migration, not retroactively authenticated.
 4. Verify files and builds, then perform a backup. Current backups omit approval and transient operation records, so restores do not resurrect pending external writes. Do not downgrade this migrated data directory; if necessary restore the pre-upgrade copy.
    
 ## Main workflows
@@ -118,3 +118,13 @@ Original legacy 1.x React files and the prior 2.0 README/audit remain archived f
 The separate `pages/` folder is a static browser workbench with genuine SHA-256 file comparison, compatible browser-local encrypted text and numeric WASM. It has no server or login, and does not simulate the persistent vault. The **Open workspace** form navigates directly to a separately hosted backend URL. GitHub Actions workflow `.github/workflows/pages.yml` deploys a checksum-verified snapshot of that folder (Pages source: GitHub Actions) without Git checkout. Regenerate it using `python3 scripts/make_pages_workflow.py` after editing pages files. Locally test it using `python3 -m http.server 8000 --directory pages`, then open localhost:8000.
 
 Verification: `python3 -m unittest discover -s tests -v`, `node --test tests/vault_crypto.test.cjs`, `python3 tests/browser_smoke.py`, `python3 tests/pages_smoke.py`. Browser tests require Playwright and Chromium. Evidence is in docs/VERIFICATION.txt.
+
+### 7.1.1 managed-runtime and recovery upgrade
+For Linux x86-64 managed Node hosting, `npm install` provisions the pinned real
+CPython runtime and `npm start` serves the full Python workspace via private IPC.
+No runtime files, credentials or workspace database are committed. Alternatively
+use `npm run hostinger:build` explicitly, or set `PYTHON_BIN` to a supported
+existing interpreter. The system OpenSSL CLI is required.
+Keep persistent `DRIVE_DATA` unchanged and outside the app source.
+For the 503 diagnosis, checksum pin, trusted proxy configuration and verified
+offline recovery/checkpoint tools, see [7.1.1 audit](docs/AUDIT-7.1.1.md).

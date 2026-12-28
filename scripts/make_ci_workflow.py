@@ -4,13 +4,13 @@ Normal Git checkouts run the checked-out source.
 """
 import pathlib, zipfile, io, hashlib, base64
 root=pathlib.Path(__file__).resolve().parents[1]
-paths=[p for p in root.glob('*.py')]+[root/'package.json',root/'hostinger-launch.mjs']
+paths=[p for p in root.glob('*.py')]+[root/'package.json']+list(root.glob('*.mjs'))
 for d in ('public','pages','tests','deploy'):
  paths.extend(p for p in (root/d).rglob('*') if p.is_file() and '__pycache__' not in p.parts and not p.name.endswith('.pyc'))
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
  for p in sorted(paths):
-  info=zipfile.ZipInfo(p.relative_to(root).as_posix(),date_time=(2026,1,1,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED;z.writestr(info,p.read_bytes())
+  info=zipfile.ZipInfo(p.relative_to(root).as_posix(),date_time=(2026,1,1,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED;z.writestr(info,p.read_bytes(),compresslevel=9)
 raw=buf.getvalue();digest=hashlib.sha256(raw).hexdigest();payload=base64.b64encode(raw).decode()
 # Multiple source chunks avoid shell argument limits; Python reads stdin from a here-doc in generated YAML.
 wrapped='\n'.join('          '+payload[i:i+100] for i in range(0,len(payload),100))
@@ -69,8 +69,13 @@ PAYLOAD
       - name: Syntax and browser crypto tests
         run: |
           python -m py_compile *.py tests/*.py deploy/*.py
-          for f in public/*.js pages/*.js hostinger-launch.mjs; do node --check "$f"; done
+          for f in public/*.js pages/*.js *.mjs; do node --check "$f"; done
           node --test tests/vault_crypto.test.cjs
+          python tests/hostinger_smoke.py
+      - name: Pinned Linux CPython and managed IPC
+        if: matrix.python-version == '3.12'
+        run: |
+          npm run hostinger:build
           python tests/hostinger_smoke.py
       - name: Real Chromium end-to-end
         if: matrix.python-version == '3.12'

@@ -2,7 +2,7 @@
 // Requests and responses use the same Python HTTP handler as standalone mode.
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
-import {createReadStream, createWriteStream, mkdtempSync, rmSync, promises as fs} from 'node:fs';
+import {createReadStream, createWriteStream, mkdtempSync, rmSync, existsSync, promises as fs} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve, dirname, isAbsolute, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -60,10 +60,10 @@ async function handle(req,res,expectContinue=false){
  if(pendingBytes+len>MAX_PENDING){req.resume();return fail(res,503,'Backend spool capacity reached')}
  const id=randomBytes(16).toString('hex'),file=join(spool,id+'.req'),rec={res,method:req.method,len,timer:null};waiting.set(id,rec);pendingBytes+=len;
  try{
-  const deny=new Set(hop);for(const k of String(req.headers.connection||'').split(',')){const name=k.trim().toLowerCase();if(singular.includes(name))throw Error('Invalid Connection nominated header');deny.add(name)}
+  const deny=new Set([...hop,'x-gitdrive-transport-peer']);for(const k of String(req.headers.connection||'').split(',')){const name=k.trim().toLowerCase();if(singular.includes(name))throw Error('Invalid Connection nominated header');deny.add(name)}
   if(expectContinue)res.writeContinue();
   let pre=req.method+' '+req.url+' HTTP/1.1\r\n';
-  for(let i=0;i<req.rawHeaders.length;i+=2)if(!deny.has(req.rawHeaders[i].toLowerCase()))pre+=req.rawHeaders[i]+': '+req.rawHeaders[i+1]+'\r\n';pre+='Connection: close\r\n\r\n';
+  for(let i=0;i<req.rawHeaders.length;i+=2)if(!deny.has(req.rawHeaders[i].toLowerCase()))pre+=req.rawHeaders[i]+': '+req.rawHeaders[i+1]+'\r\n';pre+='X-GitDrive-Transport-Peer: '+req.socket.remoteAddress+'\r\nConnection: close\r\n\r\n';
   const h=await fs.open(file,'wx',0o600);try{await h.writeFile(pre,'latin1')}finally{await h.close()}
   let count=0;await pipeline(req,new Transform({transform(b,enc,cb){count+=b.length;cb(count>len?Error('Body exceeds declared length'):null,b)}}),createWriteStream(file,{flags:'a'}));
   if(count!==len)throw Error('Incomplete request');
@@ -76,9 +76,11 @@ proxy.on('checkContinue',(req,res)=>void handle(req,res,true));
 proxy.on('checkExpectation',(req,res)=>{req.resume();fail(res,417,'Expectation not supported')});
 proxy.on('error',e=>{console.error('Node listener failed:',e.code||e.message);if(child)child.kill();process.exit(1)});
 proxy.listen(port,'0.0.0.0',()=>console.log('GitDrive Node listener active; starting real Python IPC backend'));
-child=spawn(process.env.PYTHON_BIN||'python3',['-u',resolve(root,'server.py')],{cwd:root,env:{...process.env,HOST:'127.0.0.1',PORT:'8080',DRIVE_IPC_DIR:spool,DRIVE_DATA:data,DRIVE_SECURE_COOKIE:process.env.DRIVE_SECURE_COOKIE??'1'},stdio:['pipe','pipe','inherit']});
+const bundled=resolve(root,'vendor-python','python','bin','python3.12');
+const python=process.env.PYTHON_BIN||(existsSync(bundled)?bundled:'python3');
+child=spawn(python,['-u',resolve(root,'server.py')],{cwd:root,env:{...process.env,HOST:'127.0.0.1',PORT:'8080',DRIVE_IPC_DIR:spool,DRIVE_DATA:data,DRIVE_SECURE_COOKIE:process.env.DRIVE_SECURE_COOKIE??'1'},stdio:['pipe','pipe','inherit']});
 createInterface({input:child.stdout}).on('line',line=>{if(/^READY [0-9]+\.[0-9]+\.[0-9]+$/.test(line)){ready=true;console.log('Real Python IPC backend is ready (Python '+line.slice(6)+')')}else{const m=/^(OK|ERR) ([a-f0-9]{32})$/.exec(line);if(m)void deliver(m[2],m[1]==='OK');else console.error('Unexpected Python IPC frame')}});
 child.stdin.on('error',()=>{ready=false});
-child.on('error',e=>{console.error('Python backend failed to start:',e.code||e.message);proxy.close();process.exit(1)});
+child.on('error',e=>{console.error('Python backend failed to start:',e.code||e.message,'; install pinned portable runtime via npm run hostinger:build or set PYTHON_BIN');proxy.close();process.exit(1)});
 child.on('exit',(code,signal)=>{ready=false;proxy.close();process.exit(code??(signal?1:0))});
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{closing=true;proxy.close();if(child)child.kill(signal);else process.exit(0)});

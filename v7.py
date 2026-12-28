@@ -26,7 +26,7 @@ def sha_file(p):
 def artifact(c,id):
  a=c.execute("SELECT a.*,b.size FROM artifacts a JOIN blobs b ON a.blob=b.id WHERE a.id=?",(S.ident(id),)).fetchone()
  if not a:S.fail(404,"Artifact not found")
- if sha_file(S.blob_path(a["blob"]))!=a["blob"]:S.fail(409,"Artifact integrity check failed")
+ if sha_file(S.checked_blob(c,a["blob"]))!=a["blob"]:S.fail(409,"Artifact integrity check failed")
  return dict(a)
 def exact_statement(payload,sha):
  try:
@@ -83,7 +83,7 @@ def attest(c,d):
     payload=decode(env["payload"])
    except (KeyError,ValueError,TypeError):S.fail(400,"Sigstore DSSE bundle required")
    statement=exact_statement(payload,sha);(p/"bundle.json").write_bytes(canonical(e))
-   try:r=subprocess.run([tool,"verify-blob-attestation","--bundle",str(p/"bundle.json"),"--certificate-identity",identity,"--certificate-oidc-issuer",issuer,"--type","slsaprovenance",str(S.blob_path(sha))],capture_output=True,timeout=45)
+   try:r=subprocess.run([tool,"verify-blob-attestation","--bundle",str(p/"bundle.json"),"--certificate-identity",identity,"--certificate-oidc-issuer",issuer,"--type","slsaprovenance",str(S.checked_blob(c,sha))],capture_output=True,timeout=45)
    except (OSError,subprocess.TimeoutExpired):S.fail(503,"Sigstore verification unavailable")
    if r.returncode!=0:S.fail(400,"Cosign rejected attestation or trust-root retrieval failed")
   else:S.fail(400,"Unknown attestation mode")

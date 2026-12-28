@@ -12,6 +12,7 @@ import ultimate as U
 import v6 as V
 import v7 as W
 import registry as R
+from network_policy import trusted_networks, client_address, RequestWindow
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.getenv("DRIVE_DATA", str(BASE / "data"))).resolve()
@@ -23,7 +24,12 @@ MAX_NODES = int(os.getenv("DRIVE_MAX_NODES", "10000"))
 MAX_DEPTH = int(os.getenv("DRIVE_MAX_DEPTH", "64"))
 MAX_EXPORT = int(os.getenv("DRIVE_MAX_EXPORT", str(min(QUOTA, 2*1024**3))))
 ALLOWED_HOSTS = {i.strip().lower() for i in os.getenv("DRIVE_ALLOWED_HOSTS","").split(",") if i.strip()}
-VERSION = "7.1.0"
+VERSION = "7.1.1"
+TRUSTED_PROXY_NETWORKS=trusted_networks(os.getenv("DRIVE_TRUSTED_PROXY_CIDRS",""))
+SHARE_IP_WINDOW=RequestWindow(60)
+SHARE_LINK_WINDOW=RequestWindow(120)
+GC_INTERVAL=60
+
 
 PASSWORD = os.getenv("DRIVE_PASSWORD", "")
 SECURE = os.getenv("DRIVE_SECURE_COOKIE", "0") == "1"
@@ -184,6 +190,16 @@ def reserved(c): return c.execute("SELECT (SELECT COALESCE(SUM(size),0) FROM upl
 def space(c,size): 
     if usage(c)+reserved(c)+size>QUOTA: fail(413,"Storage quota exceeded")
 def blob_path(h): return DATA/"blobs"/h
+def checked_blob(c,h):
+    row=c.execute("SELECT size FROM blobs WHERE id=?",(h,)).fetchone()
+    p=blob_path(h)
+    try:
+        if not row or p.is_symlink() or not p.is_file() or p.stat().st_size!=row["size"]:raise OSError("Blob missing or size mismatch")
+    except OSError:
+        LOG.warning("Stored blob unavailable or size mismatch")
+        fail(500,"Stored bytes missing or corrupt; run integrity scan and recover from a verified backup")
+    return p
+
 def store(c,path,h,size):
     dest=blob_path(h)
     with open(path,"rb") as f:os.fsync(f.fileno())
@@ -259,9 +275,9 @@ def archive_entries(c,ids):
             if f["id"] not in out:
                 p=path(f["id"]); out[f["id"]]=(p+("/" if f["kind"]=="folder" else ""),f["blob"])
     return list(out.values())
-def zip_tmp(entries):
+def zip_tmp(c,entries):
     if len(entries)>20000: fail(413,"Archive has too many entries")
-    total=sum(blob_path(h).stat().st_size for _,h in entries if h)
+    total=sum(checked_blob(c,h).stat().st_size for _,h in entries if h)
     if total>MAX_EXPORT:fail(413,"Export exceeds configured logical byte limit")
     free_space(total+sum(len(n.encode("utf-8"))*2+256 for n,_ in entries))
     p=DATA/"tmp"/(uid()+".zip")
@@ -379,6 +395,16 @@ class Handler(BaseHTTPRequestHandler):
         if not x: fail(401,"Sign in required")
         return x
     def cookie(self,t,maxage): return f"drive_session={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age={maxage}"+("; Secure" if SECURE else "")
+    def rate_address(self):
+        peer=self.client_address[0]
+        # The private IPC transport accepts a peer field only from the Node bridge,
+        # which strips any incoming copy and inserts its actual socket address.
+        if peer=="local-proxy":
+            values=self.headers.get_all("X-GitDrive-Transport-Peer",[])
+            if len(values)!=1:fail(400,"Missing managed transport identity")
+            peer=values[0]
+        try:return client_address(peer,self.headers.get_all("X-Real-IP",[]),TRUSTED_PROXY_NETWORKS)
+        except ValueError:fail(400,"Invalid trusted proxy client address")
     def same_origin(self):
         origin=self.headers.get("Origin")
         host=self.headers.get("Host")
@@ -426,7 +452,7 @@ class Handler(BaseHTTPRequestHandler):
         if p=="/api/login" and method=="POST":
             d=self.js(); pw=d.get("password","")
             with LOCK,db() as c:
-                ip=self.client_address[0] if isinstance(self.client_address,tuple) else "local-proxy"
+                ip=self.rate_address()
                 t=time.monotonic(); keys=login_buckets(ip,U.member_name(d.get("username","admin")),t)
                 identity=U.authenticate(c,d)
                 if not identity:
@@ -461,8 +487,11 @@ class Handler(BaseHTTPRequestHandler):
             try: b=base64.b64decode("".join(g["content"].split()),validate=True)
             except (ValueError,KeyError): fail(502,"Invalid GitHub content")
             if len(b)!=g["size"] or len(b)>1024**2: fail(502,"GitHub content size mismatch")
-            git_sha=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\0"+b).hexdigest()
-            if g.get("sha")!=git_sha: fail(502,"GitHub blob hash mismatch")
+            git_object=b"blob "+str(len(b)).encode()+b"\0"+b
+            expected=g.get("sha")
+            if not isinstance(expected,str) or not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})",expected):fail(502,"Invalid GitHub blob digest")
+            actual=(hashlib.sha1 if len(expected)==40 else hashlib.sha256)(git_object).hexdigest()
+            if expected!=actual:fail(502,"GitHub blob hash mismatch")
             with LOCK,db() as c:
                 out=from_bytes(c,parent(c,d.get("parent","")),name(d.get("name") or g.get("name")),b)
                 audit(c,"github.import",r+"/"+unquote(path))
@@ -473,7 +502,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK,db() as c:
                 f=get(c,table,i)
                 if not f.get("blob"): fail(400,"Not a file")
-                path=blob_path(f["blob"])
+                path=checked_blob(c,f["blob"])
                 if op=="download":
                     if table=="files": c.execute("UPDATE files SET opened=? WHERE id=?",(now(),i)); c.commit()
                     return self.download(path,f["name"],f["mime"],q.get("inline")==["1"])
@@ -504,7 +533,7 @@ class Handler(BaseHTTPRequestHandler):
                 except (zipfile.BadZipFile,RuntimeError,NotImplementedError): fail(400,"Invalid or unsupported ZIP")
         if p=="/api/files/zip" and method=="POST":
             d=self.js()
-            with LOCK,db() as c: temp=zip_tmp(archive_entries(c,d.get("ids")))
+            with LOCK,db() as c: temp=zip_tmp(c,archive_entries(c,d.get("ids")))
             try: return self.download(temp,"drive-export.zip","application/zip")
             finally: temp.unlink(missing_ok=True)
         m=re.fullmatch(r"/api/builds/([a-f0-9]{32})/(manifest|zip)",p)
@@ -516,7 +545,7 @@ class Handler(BaseHTTPRequestHandler):
                 manifest={"schema":1,**b}
                 if op=="manifest": return self.respond(200,manifest,{"Content-Disposition":"attachment; filename=build.json"})
                 proof=U.release_proof(b)
-                temp=zip_tmp([("artifacts/"+a["name"],a["sha256"]) for a in b["artifacts"]])
+                temp=zip_tmp(c,[("artifacts/"+a["name"],a["sha256"]) for a in b["artifacts"]])
                 with zipfile.ZipFile(temp,"a") as z:
                     z.writestr("build.json",json.dumps(manifest,indent=2)); z.writestr("proof.json",json.dumps(proof,indent=2))
             try: return self.download(temp,"build-"+b["version"]+".zip","application/zip")
@@ -696,7 +725,7 @@ class Handler(BaseHTTPRequestHandler):
             self.dispatch()
         except Err as e:
             self.close_connection=True
-            if not self._response_started:self.respond(e.status,{"error":e.msg})
+            if not self._response_started:self.respond(e.status,{"error":e.msg},{"Retry-After":"300" if self.path.startswith("/api/login") else "60"} if e.status==429 and self.path.startswith(("/api/login","/share/")) else None)
         except sqlite3.IntegrityError:
             self.close_connection=True
             if not self._response_started:self.respond(409,{"error":"Conflicting or duplicate record"})

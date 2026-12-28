@@ -77,7 +77,7 @@ def storage_info(c):
 def utf8_file(c,i,limit=512*1024):
  f=S.get(c,"files",i)
  if f["kind"]!="file":S.fail(400,"Select a file")
- p=S.blob_path(f["blob"])
+ p=S.checked_blob(c,f["blob"])
  if p.stat().st_size>limit:S.fail(413,"Text file exceeds operation limit")
  try:s=p.read_text("utf-8")
  except (UnicodeError,OSError):S.fail(415,"File is not readable UTF-8 text")
@@ -210,7 +210,7 @@ def inspect_zip(path):
 def intake(c,d):
  f=S.get(c,"files",d.get("file"))
  if f["kind"]!="file":S.fail(400,"Select uploaded binary")
- expected=parse_expected(c,d,f);p=S.blob_path(f["blob"])
+ expected=parse_expected(c,d,f);p=S.checked_blob(c,f["blob"])
  with p.open("rb") as src:actual=file_digest(src,"sha256").hexdigest()
  matched=actual==expected and actual==f["blob"]
  z=inspect_zip(p) if f["name"].lower().endswith(".zip") else None
@@ -404,7 +404,7 @@ def dav(h,path,m):
    if current["kind"]!="folder" and idx!=len(segments)-1:S.fail(404,"DAV path not found")
   if m in ("GET","HEAD"):
    if not current or current["kind"]!="file":S.fail(400,"Use PROPFIND on folders")
-   return h.download(S.blob_path(current["blob"]),current["name"],current["mime"])
+   return h.download(S.checked_blob(c,current["blob"]),current["name"],current["mime"])
   depth=h.headers.get("Depth","1")
   if depth not in ("0","1"):S.fail(403,"Only DAV Depth 0 or 1 supported")
   if h.headers.get("Content-Length") not in (None,"0"):h.body(32*1024) # bounded, never resolve client XML
@@ -458,7 +458,7 @@ def dispatch(h,p,q,m):
   elif (a:=re.fullmatch(r"/api/v6/intakes/([a-f0-9]{32})/build",p)) and m=="POST":
    rec=S.get(c,"intakes",a[1]);f=S.get(c,"files",rec["file_id"])
    if not rec["verified"] or f["blob"]!=rec["sha256"]:S.fail(409,"Verified source file changed or intake failed")
-   with S.blob_path(f["blob"]).open("rb") as stream:actual=file_digest(stream,"sha256").hexdigest()
+   with S.checked_blob(c,f["blob"]).open("rb") as stream:actual=file_digest(stream,"sha256").hexdigest()
    if actual!=rec["sha256"]:S.fail(409,"Stored intake bytes no longer verify")
    out=h.mutate(c,"/api/builds","POST",{"project":d.get("project"),"version":d.get("version"),"environment":d.get("environment","development"),"notes":d.get("notes",""),"files":[f["id"]]});code=201
   elif p=="/api/v6/staging" and m=="GET":out={"tasks":S.rows(c.execute("SELECT * FROM staging_tasks ORDER BY id"))}

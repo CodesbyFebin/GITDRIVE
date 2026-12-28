@@ -87,7 +87,7 @@ def registry(h,p,q,m):
    if blob and m in ("GET","HEAD"):
     d=digest(blob)
     if not c.execute("SELECT 1 FROM oci_blobs WHERE repo=? AND blob=?",(repo,d)).fetchone():return error(h,404,"BLOB_UNKNOWN","Blob not found")
-    return send_blob(h,S.blob_path(d),d,"application/octet-stream")
+    return send_blob(h,S.checked_blob(c,d),d,"application/octet-stream")
    if route.startswith("blobs/uploads"):
     if not upload and m=="POST":
      # Standard monolithic upload: actual bytes and digest, or empty resumable start.
@@ -143,7 +143,7 @@ def registry(h,p,q,m):
      if manifest.startswith("sha256:"):r=c.execute("SELECT blob,media FROM oci_manifests WHERE repo=? AND blob=?",(repo,digest(manifest))).fetchone()
      else:r=c.execute("SELECT m.blob,m.media FROM oci_tags t JOIN oci_manifests m USING(repo,blob) WHERE t.repo=? AND t.tag=?",(repo,manifest)).fetchone()
      if not r:return error(h,404,"MANIFEST_UNKNOWN","Manifest not found")
-     return send_blob(h,S.blob_path(r[0]),r[0],r[1])
+     return send_blob(h,S.checked_blob(c,r[0]),r[0],r[1])
     if m=="PUT":
      b=read(h,1024*1024);sha=hashlib.sha256(b).hexdigest()
      if manifest.startswith("sha256:") and digest(manifest)!=sha:return error(h,400,"DIGEST_INVALID","Manifest digest mismatch")

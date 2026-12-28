@@ -1,0 +1,27 @@
+GitDrive Ultimate 7.1.1 — local verification, 28 December 2026 IST
+Baseline: bc8b35bd687c9495bb5887346bbced786fbac7bf643a44002d79dfe59ea457e6
+Schema 7 maintained. Existing 63 backend tests + 8 7.1.1 regressions = 71.
+Python 3.12.16: unittest discover -s tests -v: 71/71, 27.796s.
+An initial full run exposed stale-upload cleanup delay; corrected by retaining
+its prior worker cadence and throttling only the full orphan sweep; re-run PASS.
+Python compile, JavaScript syntax check (all public/pages/root scripts): PASS.
+Node v24.24.0: vault_crypto.test.cjs: 3/3 actual browser crypto/WASM.
+Managed Node / real Python IPC health, auth, Expect:100, binary upload/download,
+SHA-256 verify, logout, header spoof rejection: PASS using pinned CPython.
+Verified actual vendor CPython 3.12.16, OpenSSL 3.5.10, SQLite 3.55.0 FTS5.
+Pin verified: 482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad.
+Malformed archive rejected; no generated vendor directory installed.
+Runtime is fetched from the official release; not bundled in source ZIP.
+Local public GitHub read-only repository metadata: HTTP 200; branch list 200.
+Real README.md content imported from GitHub: 201; actual SHA-256 verified.
+Real OSV query: 201, completed, 1/1 exact version (lodash 4.17.20);
+4 actual vulnerability identifiers returned; semver range skipped as intended.
+Local health probe: 100/100 HTTP 200 at concurrency 8; p50 3.79 ms,
+p95 4.68 ms, max 5.12 ms; not a sustained production capacity test.
+Chromium local attempt blocked by absent Chromium binary behind wrapper;
+hosted Chromium CI must qualify the exact candidate.
+Hostinger runtime logs prove ENOENT for Python after successful npm build.
+A portable runtime remediation has passed local tests, not a live deployment.
+Do not treat credentials absent from environment as configured providers.
+Await hosted CI, approved production rollout and external evidence;
+see separate final qualification record for exact GitHub / hosting status.

@@ -106,3 +106,14 @@ All /api/v6 routes require an authenticated cookie session (mutations use CSRF);
 | GET | /api/v6/github/read?repo=owner/repo&kind=pages | Admin: pages, dependabot, jobs (+run_id), rate, file-history (+path) |
 | OPTIONS / PROPFIND / GET / HEAD | /dav/… | Expiring read token, Basic gitdrive or Bearer; Depth 0/1 |
 JSON request limit 1 MiB, editor 512 KiB content, difference 12,000 combined lines, ZIP intake 2,000 entries and 128 MiB uncompressed, stored package limit by server quota. Intake checks supplied digest, not publisher identity or malware. DAV GET/HEAD return immutable stored bytes; no locks/writes/sync. The full approval payload schema is shown in the UI and enforced in v6.py.
+
+### 7.1.1 operational endpoints and tools
+
+| Method | Path | Policy / result |
+|---|---|---|
+| GET | /api/v5/admin/audit/export?after=0&limit=500 | Admin only; verified incremental chain page, from_count/from_head, events, signed checkpoint and more hint. Invalid or corrupt chain rejects. |
+
+The existing share endpoint applies rolling IP and valid-link rate limits to GET
+and HEAD. A throttled share returns 429, Retry-After 60. Login returns
+Retry-After 300 when throttled. See AUDIT-7.1.1.md for trusted ingress constraints,
+offline exact-byte repair and independent audit checkpoint retention.

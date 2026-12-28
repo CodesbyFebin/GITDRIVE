@@ -6,3 +6,6 @@ __pycache__/
 *.sqlite3-wal
 *.sqlite3-shm
 .coverage
+
+vendor-python/
+.runtime-install-*/

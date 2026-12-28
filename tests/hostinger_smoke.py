@@ -16,7 +16,7 @@ def main():
      except OSError:pass
      time.sleep(.05)
     else:raise AssertionError("Real Python launcher failed to become ready")
-    assert json.loads(req("GET","/health")[1])["version"]=="7.1.0"
+    assert json.loads(req("GET","/health")[1])["version"]=="7.1.1"
     status,b,h=req("POST","/api/login",json.dumps({"password":env["DRIVE_PASSWORD"]}),{"Content-Type":"application/json"});assert status==200
     auth={"Cookie":h.get("set-cookie",h.get("Set-Cookie","")).split(";")[0],"X-CSRF-Token":json.loads(b)["csrf"],"Content-Type":"application/json"}
     st,b,_=req("POST","/api/files",json.dumps({"name":"expect.txt","kind":"file","content":"continue verified"}),{**auth,"Expect":"100-continue"});assert st==201
@@ -29,6 +29,9 @@ def main():
     st,b,_=req("GET","/api/files/"+f+"/verify",h=auth);assert st==200 and json.loads(b)["verified"] and json.loads(b)["actual"]==hashlib.sha256(raw).hexdigest()
     assert req("POST","/api/logout",b"{}",auth)[0]==200
     assert req("GET","/api/state",h=auth)[0]==401
+    for i in range(8):
+     assert req("POST","/api/login",json.dumps({"username":f"unknown-{i}","password":"incorrect"}),{"Content-Type":"application/json","X-GitDrive-Transport-Peer":f"192.0.2.{i+1}","X-Real-IP":f"198.51.100.{i+1}"})[0]==401
+    assert req("POST","/api/login",json.dumps({"username":"fresh-account","password":"incorrect"}),{"Content-Type":"application/json","X-GitDrive-Transport-Peer":"192.0.2.99"})[0]==429
     print("PASS: managed Node listener, real persistent Python IPC, health, login, binary upload, SHA-256 download, logout.")
    finally:proc.terminate();proc.wait(timeout=10)
 if __name__=="__main__":main()

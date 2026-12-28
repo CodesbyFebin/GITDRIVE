@@ -6,3 +6,6 @@ __pycache__
 tests
 docs
 legacy
+
+vendor-python/
+.runtime-install-*/

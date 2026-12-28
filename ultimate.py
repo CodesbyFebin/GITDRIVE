@@ -86,6 +86,24 @@ def audit_checkpoint(c):
     v=verify_audit(c)
     if not v["verified"]:S.fail(409,"Audit chain does not verify; refusing to sign a checkpoint")
     return sign_payload({"schema":"gitdrive-audit-checkpoint/v1","count":v["count"],"head":v["head"],"time":S.now()},PRIVATE,PUBLIC,S.DATA/"tmp")
+def audit_export(c,q):
+    """Return an authenticated incremental audit page plus signed endpoint."""
+    try:
+        raw=q.get("after",["0"]);lim=q.get("limit",["500"])
+        if len(raw)!=1 or len(lim)!=1 or not re.fullmatch(r"[0-9]{1,15}",raw[0]) or not re.fullmatch(r"[0-9]{1,3}",lim[0]):raise ValueError()
+        after=int(raw[0]);limit=int(lim[0])
+        if not 1<=limit<=500:raise ValueError()
+    except ValueError:S.fail(400,"Invalid audit export count or limit")
+    prev="";count=0;start="";events=[];end=""
+    for r in c.execute("SELECT time,action,detail,actor,prev_hash,entry_hash FROM audit ORDER BY id"):
+        if r["prev_hash"]!=prev or audit_hash(r["time"],r["action"],r["detail"],r["actor"],prev)!=r["entry_hash"]:S.fail(409,"Audit chain does not verify")
+        count+=1;prev=r["entry_hash"]
+        if count==after:start=prev
+        if after<count<=after+limit:events.append(dict(r));end=prev
+    if after>count:S.fail(409,"Requested checkpoint is ahead of retained audit history")
+    if not events:end=start
+    endpoint=sign_payload({"schema":"gitdrive-audit-checkpoint/v1","count":after+len(events),"head":end,"time":S.now()},PRIVATE,PUBLIC,S.DATA/"tmp")
+    return {"schema":"gitdrive-audit-export/v1","from_count":after,"from_head":start,"events":events,"checkpoint":endpoint,"more":count>after+len(events)}
 def authenticate(c,d):
     u=member_name(d.get("username","admin"));pw=d.get("password","")
     if not isinstance(pw,str) or len(pw)>512:return None
@@ -205,10 +223,14 @@ def share_access(h,p,m):
     a=re.fullmatch(r"/share/([A-Za-z0-9_-]{43})",p)
     if not a or m not in ("GET","HEAD"):S.fail(404,"Share not found")
     with S.LOCK,S.db() as c:
+        tick=time.monotonic()
+        if not S.SHARE_IP_WINDOW.hit(h.rate_address(),tick):S.fail(429,"Share request rate limited")
         r=c.execute("SELECT * FROM shares WHERE token_hash=? AND expires>?",(digest(a[1].encode()),S.now())).fetchone()
         if not r:S.fail(404,"Share missing, revoked, or expired")
+        if not S.SHARE_LINK_WINDOW.hit(r["id"],tick):S.fail(429,"Share request rate limited")
+        path=S.checked_blob(c,r["blob"])
         if m=="GET":c.execute("UPDATE shares SET downloads=downloads+1 WHERE id=?",(r["id"],));c.commit()
-        return h.download(S.blob_path(r["blob"]),r["name"],"application/octet-stream")
+        return h.download(path,r["name"],"application/octet-stream")
 def verify_artifacts(b):
     for a in b["artifacts"]:
         path=S.blob_path(a["sha256"])
@@ -229,7 +251,7 @@ def github_request(path,method="GET",data=None):
     allowed={x.strip().lower() for x in os.getenv("GITHUB_ALLOWED_REPOS","").split(",") if x.strip()}
     if path!="/rate_limit" and allowed and repo_name.lower() not in allowed:S.fail(403,"Repository is not on server allowlist")
     if method!="GET" and not S.TOKEN:S.fail(503,"Configure GITHUB_TOKEN for GitHub writes")
-    headers={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"CodesbyFebin-GitDrive/6.0"}
+    headers={"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"CodesbyFebin-GitDrive/7.1.1"}
     if S.TOKEN:headers["Authorization"]="Bearer "+S.TOKEN
     if data is not None:headers["Content-Type"]="application/json"
     try:
@@ -302,8 +324,8 @@ def ai_request(d):
     with S.LOCK,S.db() as c:
         for i in ids:
             f=S.get(c,"files",i)
-            if f["kind"]!="file" or S.blob_path(f["blob"]).stat().st_size>64*1024:S.fail(400,"AI context files must be text up to 64 KiB")
-            try:txt=S.blob_path(f["blob"]).read_text("utf-8")
+            if f["kind"]!="file" or S.checked_blob(c,f["blob"]).stat().st_size>64*1024:S.fail(400,"AI context files must be text up to 64 KiB")
+            try:txt=S.checked_blob(c,f["blob"]).read_text("utf-8")
             except UnicodeError:S.fail(400,"AI context requires UTF-8 text")
             if "\x00" in txt:S.fail(400,"AI context requires text")
             context.append({"name":f["name"],"sha256":f["blob"],"content":txt[:10000]})
@@ -384,6 +406,7 @@ def integrity_scan(c):
     for r in c.execute("SELECT * FROM blobs ORDER BY id"):
         p=S.blob_path(r["id"]);checked+=1
         try:
+            if p.is_symlink() or not p.is_file():raise OSError("Unsafe blob")
             with p.open("rb") as f:h=file_digest(f,"sha256").hexdigest()
             if h!=r["id"] or p.stat().st_size!=r["size"]:bad.append(r["id"])
         except OSError:bad.append(r["id"])
@@ -412,7 +435,7 @@ def backup_job(cloud=False):
                 with zipfile.ZipFile(temp,"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
                     z.write(db_path,"drive.sqlite3")
                     for b in bs:
-                        path=S.blob_path(b["id"])
+                        path=S.checked_blob(c,b["id"])
                         with path.open("rb") as stream:h=file_digest(stream,"sha256").hexdigest()
                         if h!=b["id"] or path.stat().st_size!=b["size"]:S.fail(409,"Backup refused: corrupt blob "+b["id"])
                         z.write(path,"blobs/"+b["id"])
@@ -448,13 +471,17 @@ def enqueue(c,kind,by=None):
     if c.execute("SELECT COUNT(*) FROM jobs WHERE status IN('queued','running')").fetchone()[0]>=50:S.fail(409,"Job queue is full")
     jid=S.uid();c.execute("INSERT INTO jobs(id,kind,status,created,actor) VALUES(?,?, 'queued',?,?)",(jid,kind,S.now(),by or actor()))
     S.audit(c,"job.queued",kind);return {"id":jid,"kind":kind,"status":"queued"}
+NEXT_GC=0
 def worker_once():
+    global NEXT_GC
     ACTOR.username,ACTOR.role="automation","admin"
     with S.LOCK,S.db() as c:
         t=S.now()
+        tick=time.monotonic()
+        maintenance=tick>=NEXT_GC
         S.expire_uploads(c)
         c.execute("UPDATE v7_operations SET status='expired',updated=? WHERE status='pending' AND created<?",(t,t-86400000))
-        c.execute("DELETE FROM shares WHERE expires<=?",(t,))
+        expired_shares=c.execute("DELETE FROM shares WHERE expires<=?",(t,)).rowcount
         for sch in c.execute("SELECT * FROM schedules WHERE enabled=1 AND next_run<=?",(t,)).fetchall():
             # Coalesce missed ticks, avoid duplicate pending jobs of the same kind.
             if not c.execute("SELECT 1 FROM jobs WHERE kind=? AND status IN('queued','running')",(sch["kind"],)).fetchone():
@@ -462,7 +489,9 @@ def worker_once():
                 except S.Err:pass
             c.execute("UPDATE schedules SET next_run=? WHERE id=?",(t+sch["interval_minutes"]*60000,sch["id"]))
         c.execute("DELETE FROM jobs WHERE status IN('succeeded','failed') AND id NOT IN(SELECT id FROM jobs ORDER BY created DESC LIMIT 500)")
-        S.gc(c)
+        if maintenance or expired_shares:
+            S.gc(c)
+            if maintenance:NEXT_GC=tick+S.GC_INTERVAL
         j=c.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created,id LIMIT 1").fetchone()
         if not j:return
         j=dict(j);c.execute("UPDATE jobs SET status='running',started=? WHERE id=?",(t,j["id"]))
@@ -522,7 +551,7 @@ def dispatch(h,p,q,m):
             i,vid,download=a.groups();f=S.get(c,"files",i)
             v=c.execute("SELECT * FROM versions WHERE file=? AND id=?",(i,vid)).fetchone()
             if not v:S.fail(404,"Version not found")
-            if download and m=="GET":h.download(S.blob_path(v["blob"]),f["name"],f["mime"]);return True
+            if download and m=="GET":h.download(S.checked_blob(c,v["blob"]),f["name"],f["mime"]);return True
             if not download and m=="POST":
                 if d.get("expected_sha256")!=f["blob"]:S.fail(409,"File changed; reopen before restoring")
                 save_version(c,i,f["blob"],v["blob"]);c.execute("UPDATE files SET blob=?,updated=? WHERE id=?",(v["blob"],S.now(),i));S.audit(c,"file.version_restored",f["name"]);out={"sha256":v["blob"]}
@@ -552,6 +581,7 @@ def dispatch(h,p,q,m):
             S.get(c,"api_tokens",a[1]);c.execute("DELETE FROM api_tokens WHERE id=?",(a[1],));S.audit(c,"api_token.revoked",a[1]);out={"ok":True}
         elif p=="/api/v5/admin/audit/verify" and m=="GET":out=verify_audit(c)
         elif p=="/api/v5/admin/audit/checkpoint" and m=="GET":out=audit_checkpoint(c)
+        elif p=="/api/v5/admin/audit/export" and m=="GET":out=audit_export(c,q)
         elif p=="/api/v5/jobs" and m=="POST":out=enqueue(c,d.get("kind"));code=202
         elif p=="/api/v5/jobs" and m=="GET":out={"jobs":S.rows(c.execute("SELECT id,kind,status,created,started,finished,actor FROM jobs ORDER BY created DESC LIMIT 100"))}
         elif (a:=re.fullmatch(r"/api/v5/jobs/([a-f0-9]{32})",p)) and m=="GET":
